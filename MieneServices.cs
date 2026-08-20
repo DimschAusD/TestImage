@@ -923,7 +923,7 @@ namespace TestImage
         {
             //throw new NotImplementedException();
             // Läuft
-            // Gegekontrolle certutil -hashfile "C:\Beispiel\Bilder\beispiel.jpg" SHA256
+            // Gegenkontrolle von Hand: certutil -hashfile "C:\Beispiel\Bilder\beispiel.jpg" SHA256
             if (string.IsNullOrWhiteSpace(bName) || !File.Exists(bName))
             {
                 throw new FileNotFoundException("Datei nicht gefunden", bName);

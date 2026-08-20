@@ -26,8 +26,9 @@ namespace TestImage
         // v2x.0.195.838 Beta 2026-04-23 (.NETCore v10.0)
         // v2x.0.175.654 Beta 2026-04-24 (.NETCore v10.0)
         // v2x.0.172.205 Beta 2026-06-27 (.NETCore net10.0)
+        // v2x.0.129.332 Beta 2026-07-18 (.NETCore net10.0)
         [ObservableProperty]
-        public partial string Version { get; set; } = "v2x.0.129.332 Beta 2026-07-18 (.NETCore net10.0)";
+        public partial string Version { get; set; } = "v2x.0.80.860 Beta 2026-08-20 (.NETCore net10.0)";
 
 
         [ObservableProperty]
@@ -175,6 +176,7 @@ namespace TestImage
         [ObservableProperty]
         public partial int OriginalImageHeight { get; set; } = -1;
         #endregion
+
 
 
 
@@ -1366,7 +1368,8 @@ namespace TestImage
 
             // Datei ins Haupt-Verzeichnis zurück verschieben
             var dateiname = Path.GetFileName(BildchenVorher);
-            // "C:\Beispiel\Bilder\kein_Fav\beispiel.jpg"
+            // Beispiel: C:\Beispiel\Bilder\Sammlung\kein_Fav\beispiel.jpg
+            // Zweimal GetDirectoryName führt von der Datei über kein_Fav in den Ordner darüber.
             var keinFavVerzeichnis = Path.GetDirectoryName(Path.GetDirectoryName(BildchenVorher));
             string zielVollPfad = Path.Combine(keinFavVerzeichnis, dateiname);
             if (File.Exists(BildchenVorher) & !File.Exists(zielVollPfad))
