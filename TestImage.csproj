@@ -18,9 +18,9 @@
     <ApplicationIcon>Sternchen.ico</ApplicationIcon>
 
     <!--
-      Eigenes Win32-Manifest statt des SDK-Standards, nur wegen longPathAware.
-      Der bisherige Inhalt (asInvoker) steht unverändert darin — Begründung in der
-      Datei selbst.
+      Eigenes Win32-Manifest statt des SDK-Standards. Inhalt wie der Standard
+      (asInvoker); die Datei bleibt, weil ihr Kommentar festhält, warum dort KEIN
+      longPathAware stehen darf (es liess den Papierkorb still endgültig löschen).
     -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
 
@@ -101,8 +101,9 @@
 
     In lib\ liegen zwei Dateien aus dem Projekt OcrTestClaude: der Vertrag
     (Ocr.Vertrag.dll, nur Schnittstellen und Lader) und das Verfahren
-    (Plugins\Ocr.Core.dll). Beide stehen in der .gitignore — wer TestImage
-    klont, bekommt sie nicht.
+    (Plugins\Ocr.Nativ.dll, seit Fassung 0.0.15 als Maschinencode; bis 0.0.13
+    war es die verwaltete Ocr.Core.dll). Beide stehen in der .gitignore — wer
+    TestImage klont, bekommt sie nicht.
 
     Deshalb hängt alles an Exists(): Liegt der Vertrag da, wird er verwiesen und
     OCR_PLUGIN gesetzt; fehlt er, fällt der Aufruf in PluginOcrDienst.cs auf
@@ -117,20 +118,29 @@
     Update statt Include: lib\ ist über die Standardregeln des SDK schon ein
     None-Eintrag. Ein zweiter Include für dieselbe Datei wäre ein doppelter
     Eintrag und damit ein Buildfehler.
+
+    Veröffentlichen (dotnet publish setzt _IsPublishing): Das Plugin bleibt
+    draussen, auch wenn es in lib\ liegt — ein öffentliches Paket liest nur mit
+    der Windows-OCR. Ein Paket für den eigenen Gebrauch nimmt es mit
+    -p:MitOcrPlugin=true auf.
   -->
-  <PropertyGroup Condition="Exists('lib\Ocr.Vertrag.dll')">
+  <PropertyGroup Condition="Exists('lib\Ocr.Vertrag.dll') And ('$(_IsPublishing)' != 'true' Or '$(MitOcrPlugin)' == 'true')">
+    <OcrPluginEinbauen>true</OcrPluginEinbauen>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(OcrPluginEinbauen)' == 'true'">
     <DefineConstants>$(DefineConstants);OCR_PLUGIN</DefineConstants>
   </PropertyGroup>
 
-  <ItemGroup Condition="Exists('lib\Ocr.Vertrag.dll')">
+  <ItemGroup Condition="'$(OcrPluginEinbauen)' == 'true'">
     <Reference Include="Ocr.Vertrag">
       <HintPath>lib\Ocr.Vertrag.dll</HintPath>
     </Reference>
   </ItemGroup>
 
-  <ItemGroup Condition="Exists('lib\Plugins\Ocr.Core.dll')">
-    <None Update="lib\Plugins\Ocr.Core.dll"
-          Link="Plugins\Ocr.Core.dll"
+  <ItemGroup Condition="'$(OcrPluginEinbauen)' == 'true' And Exists('lib\Plugins\Ocr.Nativ.dll')">
+    <None Update="lib\Plugins\Ocr.Nativ.dll"
+          Link="Plugins\Ocr.Nativ.dll"
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

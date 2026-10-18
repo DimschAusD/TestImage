@@ -46,6 +46,8 @@ namespace TestImage.Ansichten
                 // Sanftes Einblenden bei jedem Bildwechsel.
                 if (DataContext is AufgabeViewModel vm)
                     vm.PropertyChanged += OnVmPropertyChanged;
+
+                EinsZuEinsAnwenden();
             };
 
             // Beim Zurückkehren aus dem Bildmodus das aktuelle Bild wieder zentrieren.
@@ -129,6 +131,15 @@ namespace TestImage.Ansichten
         {
             if (e.PropertyName == nameof(AufgabeViewModel.DisplayImage))
                 EinblendenBild();
+
+            if (e.PropertyName == nameof(AufgabeViewModel.ImageStretch))
+                EinsZuEinsAnwenden();
+
+            // Neues Bild bei gleicher Kachelgrösse: SizeChanged bleibt aus, also hier.
+            if (e.PropertyName is nameof(AufgabeViewModel.AnzeigeBild)
+                or nameof(AufgabeViewModel.DisplayImage)
+                or nameof(AufgabeViewModel.OriginalImageWidth))
+                MassstabNachLayout();
 
             if (e.PropertyName == nameof(AufgabeViewModel.IsSuchleisteOffen))
                 ZeigeSuchfenster((sender as AufgabeViewModel)?.IsSuchleisteOffen == true);
@@ -222,22 +233,95 @@ namespace TestImage.Ansichten
             imgCurrent.BeginAnimation(UIElement.OpacityProperty, einblenden);
         }
 
-        private void imgCurrent_SizeChanged(object sender, SizeChangedEventArgs e)
-        {
-            var image = sender as Image;
+        private bool _massstabSteht;
 
-            if (image != null && image.Source is BitmapSource bmp)
-            {
-                // Eine Zahl statt zweier: Bei Stretch.Uniform sind beide Achsen gleich
-                // skaliert, bei Stretch.None stehen beide auf 1. „ScaleX: 0,42, ScaleY:
-                // 0,42" nannte denselben Wert zweimal und las sich wie Debug-Ausgabe.
-                double massstab = image.ActualWidth / bmp.PixelWidth;
-                TXT_Bildmassstab.Text = $"{massstab * 100:F0} %";
-            }
-            else
+        /// <summary>
+        /// Rechnet den Massstab neu, sobald das Layout steht. Unmittelbar nach dem
+        /// Bildwechsel trüge <c>ActualWidth</c> noch die Grösse des alten Bildes.
+        /// </summary>
+        private void MassstabNachLayout()
+        {
+            if (_massstabSteht)
+                return;
+
+            _massstabSteht = true;
+            Dispatcher.BeginInvoke(
+                new Action(() =>
+                {
+                    _massstabSteht = false;
+                    MassstabZeigen();
+                }),
+                DispatcherPriority.Loaded);
+        }
+
+        /// <summary>
+        /// Anzeige-Massstab: Bildschirmpunkte je Bildpunkt der <i>Datei</i>.
+        ///
+        /// Eine Zahl statt zweier: Bei Stretch.Uniform sind beide Achsen gleich skaliert.
+        /// „ScaleX: 0,42, ScaleY: 0,42" nannte denselben Wert zweimal und las sich wie
+        /// Debug-Ausgabe.
+        ///
+        /// <b>Bezug ist die Originalbreite, nicht <c>PixelWidth</c> des Quellbilds.</b>
+        /// Angezeigt wird nie die Datei selbst, sondern eine verkleinerte Fassung: zuerst
+        /// die 100-Pixel-Vorschau, dann ein auf Bildschirmgrösse dekodiertes Bild. Gegen
+        /// deren Breite gerechnet, stand bei der Vorschau etwa „1150 %", und weil das
+        /// grosse Bild danach meist dieselbe Kachelgrösse ergibt, feuerte SizeChanged
+        /// nicht mehr — die falsche Zahl blieb stehen. Gerade beim ersten Bild nach einem
+        /// Abwurf, das als Vorschau vorausgeschickt wird. Und ein grosses Foto, auf
+        /// 2560 Punkte dekodiert, erschien mehr als doppelt so gross, wie es ist.
+        ///
+        /// <b>Mal Bildschirmskalierung:</b> <c>ActualWidth</c> zählt geräteunabhängige
+        /// Einheiten. Bei 125 % sind das 1,25 Bildschirmpunkte je Einheit; ohne den Faktor
+        /// stünde „80 %", wo jeder Bildpunkt genau einen Bildschirmpunkt belegt.
+        /// </summary>
+        /// <summary>
+        /// In Originalgrösse einen Bildpunkt auf genau einen Bildschirmpunkt legen.
+        ///
+        /// Stretch.None zeichnet ein Bild mit 96 dpi in geräteunabhängigen Einheiten — bei
+        /// 125 % Windows-Skalierung also um 1,25 vergrössert, und „Originalgrösse" wäre
+        /// unscharf aufgeblasen. Die LayoutTransform nimmt den Faktor zurück; der
+        /// ScrollViewer rechnet sie in seine Bildlaufleisten ein. Eingepasst bleibt sie
+        /// neutral, dort füllt das Bild ohnehin die Fläche.
+        /// </summary>
+        private void EinsZuEinsAnwenden()
+        {
+            double skalierung = VisualTreeHelper.GetDpi(imgCurrent).DpiScaleX;
+            bool original = (DataContext as AufgabeViewModel)?.ImageStretch == Stretch.None;
+
+            imgCurrent.LayoutTransform = original && Math.Abs(skalierung - 1.0) > 0.001
+                ? new ScaleTransform(1.0 / skalierung, 1.0 / skalierung)
+                : Transform.Identity;
+
+            MassstabNachLayout();
+        }
+
+        /// <summary>Fenster auf einen Monitor mit anderer Skalierung gezogen.</summary>
+        protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+        {
+            base.OnDpiChanged(oldDpi, newDpi);
+            EinsZuEinsAnwenden();
+        }
+
+        private void MassstabZeigen()
+        {
+            // ActualWidth ist die Breite vor der LayoutTransform aus EinsZuEinsAnwenden.
+            double breite = imgCurrent.ActualWidth
+                * ((imgCurrent.LayoutTransform as ScaleTransform)?.ScaleX ?? 1.0);
+            int original = (DataContext as AufgabeViewModel)?.OriginalImageWidth ?? -1;
+
+            if (imgCurrent.Source is null || breite <= 0 || original <= 0)
             {
                 TXT_Bildmassstab.Text = "—";
+                return;
             }
+
+            double bildschirmpunkte = breite * VisualTreeHelper.GetDpi(imgCurrent).DpiScaleX;
+            TXT_Bildmassstab.Text = $"{bildschirmpunkte / original * 100:F0} %";
+        }
+
+        private void imgCurrent_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            MassstabZeigen();
 
             scdd.ScrollToHorizontalOffset(0);
             scdd.ScrollToVerticalOffset(0);
@@ -268,6 +352,14 @@ namespace TestImage.Ansichten
 
         private void scdd_DragEnter(object sender, DragEventArgs e)
         {
+            // Bild aus der eigenen Miniaturleiste: kein Ablage-Hinweis, es soll nach draussen.
+            if (FileDragDropHelper.IstEigenerZug(e))
+            {
+                e.Effects = DragDropEffects.None;
+                e.Handled = true;
+                return;
+            }
+
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
                 BRD_DropOverlay.Visibility = Visibility.Visible;
@@ -285,6 +377,82 @@ namespace TestImage.Ansichten
         {
             BRD_DropOverlay.Visibility = Visibility.Collapsed;
         }
+
+        #region Miniatur herausziehen
+
+        private Point? _ziehStart;
+        private MeinBildchen? _ziehBild;
+
+        /// <summary>
+        /// Merkt sich, welche Miniatur gegriffen wurde. Gezogen wird erst in
+        /// <see cref="Miniatur_Ziehen"/>, wenn die Maus weit genug gewandert ist — ein
+        /// gewöhnlicher Klick wählt nur aus wie bisher.
+        ///
+        /// Nur über einer Kachel: Ohne diese Prüfung würde ein Zug an der Bildlaufleiste
+        /// das ausgewählte Bild mitnehmen.
+        /// </summary>
+        private void Miniatur_ZiehenStart(object sender, MouseButtonEventArgs e)
+        {
+            var kachel = e.OriginalSource is DependencyObject quelle
+                ? ItemsControl.ContainerFromElement(Listbox_MiniaturBilder, quelle) as ListBoxItem
+                : null;
+
+            _ziehBild = kachel?.DataContext as MeinBildchen;
+            _ziehStart = _ziehBild is null ? null : e.GetPosition(Listbox_MiniaturBilder);
+        }
+
+        /// <summary>
+        /// Zieht die gegriffene Miniatur als Datei aus der Anwendung heraus — in den
+        /// Explorer, ein Mailprogramm, einen Browser, ein Bildprogramm.
+        ///
+        /// <b>Nur kopieren, nie verschieben.</b> Erlaubte man Move, nähme der Explorer die
+        /// Datei beim Ablegen auf demselben Laufwerk aus dem Ordner — dort ist Verschieben
+        /// seine Vorgabe —, und die Liste zeigte ein Bild, das es nicht mehr gibt. Wegräumen läuft über die
+        /// eigenen Ablagen.
+        ///
+        /// Das Kennzeichen <see cref="FileDragDropHelper.EigenerZugFormat"/> sorgt dafür,
+        /// dass ein Abwurf auf die eigene Bildfläche nichts neu einliest.
+        /// </summary>
+        private void Miniatur_Ziehen(object sender, MouseEventArgs e)
+        {
+            if (_ziehStart is not Point start || _ziehBild is null)
+            {
+                return;
+            }
+
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                _ziehStart = null;
+                _ziehBild = null;
+                return;
+            }
+
+            Vector weg = e.GetPosition(Listbox_MiniaturBilder) - start;
+            if (Math.Abs(weg.X) < SystemParameters.MinimumHorizontalDragDistance
+                && Math.Abs(weg.Y) < SystemParameters.MinimumVerticalDragDistance)
+            {
+                return;
+            }
+
+            var bild = _ziehBild;
+            _ziehStart = null;
+            _ziehBild = null;
+
+            // Ein einzelner Plattenzugriff auf eine ausdrückliche Geste hin. Ohne ihn
+            // bekäme die fremde Anwendung einen Pfad ins Leere, wenn die Datei inzwischen
+            // verschoben wurde.
+            if (string.IsNullOrEmpty(bild.BName) || !System.IO.File.Exists(bild.BName))
+            {
+                return;
+            }
+
+            var daten = new DataObject(DataFormats.FileDrop, new[] { bild.BName });
+            daten.SetData(FileDragDropHelper.EigenerZugFormat, true);
+
+            DragDrop.DoDragDrop(Listbox_MiniaturBilder, daten, DragDropEffects.Copy);
+        }
+
+        #endregion
 
         private double _scrollZielH;
         private double _scrollZielV;

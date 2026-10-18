@@ -1,5 +1,35 @@
 # TestImage
 
+> **In English.** A fast image culling tool for Windows: flip through a folder
+> with the arrow keys and sort out what you don't want to keep — without
+> touching the mouse.
+>
+> **→** next image · **←** previous · **↓** move it out (into the subfolder
+> `kein_Fav`) · **↑** bring it back, or undo the last move
+>
+> Nothing is deleted. Every move goes into a subfolder and can be undone.
+>
+> Also included:
+> - **Duplicate finder** — byte-exact, SHA-256 across a whole folder, or a
+>   perceptual hash that also finds resized and recompressed copies
+> - **File checks** — flags corrupt files, wrong extensions and truncated
+>   downloads
+> - **Edge view** — a Sobel edge image with adjustable threshold that reveals
+>   faint watermarks
+> - **Content search** *(optional, needs two CLIP model files)* — search an
+>   indexed folder by what the pictures show, find similar images and series
+>
+> The user interface, the source code and the rest of this README are in
+> German. The keyboard workflow needs no words, though — **F1** in the app lists
+> all shortcuts.
+>
+> **Install:** Windows 10 (1903) or later and the
+> [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0),
+> then unzip a package from [Releases](https://github.com/DimschAusD/TestImage/releases)
+> and run `TestImage.exe`. For the content search, put the two `.onnx` files
+> from the first release, [v2x.0.72.254](https://github.com/DimschAusD/TestImage/releases/tag/v2x.0.72.254)
+> into a folder `models` next to the exe.
+
 **Bilder durchsehen und Unerwünschtes aussortieren — mit den Pfeiltasten, ohne
 die Hand von der Tastatur zu nehmen.**
 
@@ -33,8 +63,8 @@ Quelltext und Kommentare sind auf Deutsch.
 ## Was er sonst noch kann
 
 **Weitere Ablagen**
-`↓` legt nach `kein_Fav`, `Umschalt+↓` nach `Besonders`. Im Bildmodus zusätzlich
-`K` für `KI_Fehler`. Dazu gibt es `Doppelt` und `Wasserzeichen`. Aus jeder dieser
+`↓` legt nach `kein_Fav`, `B` oder `Umschalt+↓` nach `Besonders`, `K` nach
+`KI_Fehler`. Dazu gibt es `Doppelt` und `Wasserzeichen`. Aus jeder dieser
 Ablagen führt ein Knopf wieder eine Ebene höher.
 
 **Alle Tastenkürzel** stehen im Programm selbst unter **F1**.
@@ -106,8 +136,10 @@ Es gibt kein Installationsprogramm. Auspacken, starten, fertig.
 
 ### Damit auch die Begriffssuche läuft
 
-Die zwei Modelldateien liegen im selben Release, einzeln zum Herunterladen. Sie
-gehören in einen Unterordner `models` **neben** die `TestImage.exe`:
+Die zwei Modelldateien liegen nur im ersten Release,
+[v2x.0.72.254](https://github.com/DimschAusD/TestImage/releases/tag/v2x.0.72.254),
+einzeln zum Herunterladen — sie ändern sich nicht und passen zu jeder späteren
+Fassung. Sie gehören in einen Unterordner `models` **neben** die `TestImage.exe`:
 
 ```
 TestImage\

@@ -35,6 +35,8 @@ namespace TestImage
             public bool SortierenWieExplorer { get; set; }
 
             public bool ErklärungEingeklappt { get; set; }
+
+            public bool OrdnerKarteEingeklappt { get; set; }
         }
 
         /// <summary>
@@ -74,6 +76,26 @@ namespace TestImage
                 }
 
                 inhalt.ErklärungEingeklappt = value;
+                Speichere();
+            }
+        }
+
+        /// <summary>
+        /// Ordner-Karte der Dubletten-Ansicht eingeklappt. Wer immer dieselben Ordner
+        /// vergleicht, braucht die Karte nicht offen und will den Platz für die Liste.
+        /// </summary>
+        internal static bool OrdnerKarteEingeklappt
+        {
+            get => Hole().OrdnerKarteEingeklappt;
+            set
+            {
+                var inhalt = Hole();
+                if (inhalt.OrdnerKarteEingeklappt == value)
+                {
+                    return;
+                }
+
+                inhalt.OrdnerKarteEingeklappt = value;
                 Speichere();
             }
         }

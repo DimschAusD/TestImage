@@ -249,6 +249,10 @@ namespace TestImage.Ansichten
         /// <summary>Kleinste Stufe: das eingepasste Bild.</summary>
         private const double ZoomMin = 1.0;
 
+        /// <summary>
+        /// Mindestens erlaubte Obergrenze, als Vielfaches des eingepassten Bildes. Die
+        /// tatsächliche Grenze rechnet <see cref="ZoomGrenze"/> gegen die Bilddatei.
+        /// </summary>
         private const double ZoomMax = 8.0;
 
         /// <summary>
@@ -353,17 +357,96 @@ namespace TestImage.Ansichten
             // fing die Ausreisser eines defekten Rades ab; gegen zu grosse Sprünge
             // arbeitet ohnehin der Nachlauf, der jede Änderung ausfährt statt zu springen.
             double faktor = Math.Pow(ZoomSchritt, e.Delta / 120.0);
-            double neu = Math.Clamp(_zoomZiel * faktor, ZoomMin, ZoomMax);
+            double neu = Math.Clamp(_zoomZiel * faktor, ZoomMin, ZoomGrenze());
 
             if (Math.Abs(neu - _zoomZiel) < 0.0001)
                 return;
 
+            ZoomeZu(neu, e.GetPosition(GRD_VollbildWurzel));
+        }
+
+        /// <summary>
+        /// Obere Zoomgrenze: 800 % der Bilddatei, wie in der Windows-Fotos-App — aber nie
+        /// weniger als das Achtfache des eingepassten Bildes.
+        ///
+        /// Vorher galt allein das Achtfache des eingepassten Bildes. Damit hing die Grenze
+        /// an der Bildgrösse: Ein grosses Foto, eingepasst bei 7 %, endete bei 56 % und
+        /// war in Originalgrösse gar nicht zu sehen; ein kleines liess sich auf über
+        /// 1000 % aufblasen. Die Untergrenze hält für kleine Bilder den bisherigen Weg.
+        /// </summary>
+        private double ZoomGrenze()
+        {
+            double? einsZuEins = StufeFürEinsZuEins();
+            return einsZuEins is double stufe ? Math.Max(ZoomMax, 8.0 * stufe) : ZoomMax;
+        }
+
+        /// <summary>
+        /// Breite des eingepassten Bildes in Einheiten. Gerechnet wie in
+        /// <see cref="PanGrenzen"/> — das Element kann breiter sein als das Bild darin.
+        /// </summary>
+        private double EingepassteBreite()
+        {
+            double breite = imgVollbild.ActualWidth;
+            double hoehe = imgVollbild.ActualHeight;
+
+            if (breite <= 0 || hoehe <= 0 || imgVollbild.Source is not ImageSource quelle
+                || quelle.Width <= 0 || quelle.Height <= 0)
+            {
+                return 0;
+            }
+
+            return quelle.Width * Math.Min(breite / quelle.Width, hoehe / quelle.Height);
+        }
+
+        /// <summary>
+        /// Die Zoomstufe, bei der ein Bildpunkt der Datei genau einen Bildschirmpunkt
+        /// belegt. Null, solange Masse oder Layout fehlen.
+        /// </summary>
+        private double? StufeFürEinsZuEins()
+        {
+            int original = (DataContext as AufgabeViewModel)?.OriginalImageWidth ?? -1;
+            double eingepasst = EingepassteBreite()
+                * VisualTreeHelper.GetDpi(imgVollbild).DpiScaleX;
+
+            return original > 0 && eingepasst > 0 ? original / eingepasst : null;
+        }
+
+        /// <summary>
+        /// Taste 1: auf Originalgrösse (100 %) an der Stelle unter dem Mauszeiger, und
+        /// nochmal zurück auf eingepasst. Fährt mit derselben Feder wie das Mausrad.
+        ///
+        /// Ist das Bild kleiner als die Fläche, heisst Originalgrösse verkleinern — dann
+        /// steht es eben kleiner und mittig da. Das Mausrad führt von dort zurück auf
+        /// eingepasst.
+        /// </summary>
+        public void ZoomEinsZuEinsUmschalten()
+        {
+            if (imgVollbild.Source is null || StufeFürEinsZuEins() is not double stufe)
+                return;
+
+            if (Math.Abs(_zoomZiel - stufe) < 0.01 * stufe)
+            {
+                SetzeZoomZurueck(weich: true);
+                return;
+            }
+
+            // Steht die Maus nicht über der Ansicht — etwa über einer Taskleiste daneben —,
+            // um die Mitte zoomen statt um einen Punkt ausserhalb.
+            var m = Mouse.GetPosition(GRD_VollbildWurzel);
+            if (m.X < 0 || m.Y < 0 || m.X > GRD_VollbildWurzel.ActualWidth || m.Y > GRD_VollbildWurzel.ActualHeight)
+                m = new Point(imgVollbild.ActualWidth / 2, imgVollbild.ActualHeight / 2);
+
+            ZoomeZu(stufe, m);
+        }
+
+        /// <summary>Gemeinsamer Weg von Mausrad und Taste 1 zu einer neuen Stufe.</summary>
+        private void ZoomeZu(double neu, Point m)
+        {
             // Zum Mauszeiger hin vergrössern: Der Bildpunkt unter dem Zeiger soll dort
             // bleiben, wo er ist. Gemerkt wird er als Punkt im unskalierten Bild, und zwar
             // aus dem *angezeigten* Stand — das ist der, den man gerade sieht und trifft.
             // Ab hier hält ihn AnkerAnwenden in jedem Bild fest, statt ihn nur am Ziel
             // wieder stimmen zu lassen.
-            var m = e.GetPosition(GRD_VollbildWurzel);
             _ankerSchirmX = m.X - imgVollbild.ActualWidth / 2;
             _ankerSchirmY = m.Y - imgVollbild.ActualHeight / 2;
             _ankerBildX = (_ankerSchirmX - _panIstX) / _zoomIst;
@@ -626,9 +709,10 @@ namespace TestImage.Ansichten
                 return;
 
             // Bedienelemente behalten ihre Klicks auch im Zoom: die Miniaturleiste ihre
-            // Auswahl, der Umschalter oben rechts sein Command. Ohne diese Ausnahme
-            // fienge das Verschieben den Klick vorher ab.
-            if (LiegtIn(e.OriginalSource as DependencyObject, Listbox_SchwebeMiniaturen, BTN_BildmodusVollbild))
+            // Auswahl, die Werkzeugleiste oben rechts ihre Commands. Ohne diese Ausnahme
+            // fienge das Verschieben den Klick vorher ab. Die ganze Leiste statt einzelner
+            // Knöpfe — sonst fällt jeder dort neu hinzugefügte Knopf im Zoom wieder aus.
+            if (LiegtIn(e.OriginalSource as DependencyObject, Listbox_SchwebeMiniaturen, STP_VollbildWerkzeuge))
                 return;
 
             // Der erste Klick des Doppelklicks hat bereits ein Ziehen begonnen und wieder
@@ -743,9 +827,26 @@ namespace TestImage.Ansichten
             return false;
         }
 
-        /// <summary>Bildwechsel: nie im Zoom des vorherigen Bildes hängen bleiben.</summary>
+        /// <summary>Das dekodierte Bild beim letzten echten Bildwechsel.</summary>
+        private ImageSource? _letztesDisplayImage;
+
+        /// <summary>
+        /// Bildwechsel: nie im Zoom des vorherigen Bildes hängen bleiben.
+        ///
+        /// Die Quelle wechselt aber auch, wenn zum selben Bild die volle Auflösung
+        /// eintrifft oder wieder verworfen wird (VollbildBild). Das ist kein Bildwechsel —
+        /// der Zoom muss bleiben, sonst spränge das Bild genau dann zurück, wenn es scharf
+        /// wird. Unterschieden wird am dekodierten Bild: Nur wenn das ein anderes ist,
+        /// wurde wirklich gewechselt.
+        /// </summary>
         private void Vollbild_BildGewechselt(object sender, DataTransferEventArgs e)
         {
+            var aktuell = (DataContext as AufgabeViewModel)?.DisplayImage;
+
+            if (aktuell is not null && ReferenceEquals(aktuell, _letztesDisplayImage))
+                return;
+
+            _letztesDisplayImage = aktuell;
             SetzeZoomZurueck(weich: false);
         }
 
@@ -806,8 +907,42 @@ namespace TestImage.Ansichten
         {
             bool vergroessert = stufe > ZoomMin + 0.001;
 
-            TXT_ZoomWert.Text = $"{stufe * 100:F0} %";
-            BRD_ZoomAnzeige.Visibility = vergroessert ? Visibility.Visible : Visibility.Collapsed;
+            // Hineingezoomt würde sonst das auf Bildschirmgrösse dekodierte Bild
+            // hochgezogen — verwaschen. Das ViewModel lädt nur, wenn die Datei wirklich
+            // mehr Bildpunkte hat, und nur einmal je Bild.
+            if (DataContext is AufgabeViewModel vmZoom)
+            {
+                if (vergroessert)
+                    vmZoom.OriginalBildFürZoomAnfordern();
+                else
+                    vmZoom.OriginalBildFürZoomFreigeben();
+            }
+
+            // Massstab gegen die Bilddatei, wie TXT_Bildmassstab in der Normalansicht —
+            // ein Prozentzeichen, eine Bedeutung. Vorher stand hier die Zoomstufe gegen das
+            // eingepasste Bild: „200 %" hiess doppelt so gross wie eingepasst, bei einem
+            // grossen Foto also womöglich noch immer verkleinert. Rechnung und Gründe
+            // (Originalbreite statt dekodierter Breite, Bildschirmskalierung) stehen bei
+            // NormalAnsicht.MassstabZeigen.
+            //
+            // Gegen die eingepasste Breite, nicht ActualWidth: Das Element kann breiter
+            // sein als das Bild darin, siehe PanGrenzen.
+            int original = (DataContext as AufgabeViewModel)?.OriginalImageWidth ?? -1;
+            double breite = EingepassteBreite();
+
+            TXT_ZoomWert.Text = original > 0 && breite > 0
+                ? $"{breite * stufe * VisualTreeHelper.GetDpi(imgVollbild).DpiScaleX / original * 100:F0} %"
+                : "—";
+
+            // Auch unter der Einpassung zeigen: Taste 1 verkleinert ein kleines Bild auf
+            // Originalgrösse, und ohne Anzeige sähe das aus wie ein Darstellungsfehler.
+            // Doppelklick greift dort nicht — die Blätterzonen sind dann wach —, also
+            // nennt der Hinweis den Weg, der funktioniert.
+            bool verkleinert = stufe < ZoomMin - 0.001;
+            BRD_ZoomAnzeige.Visibility = vergroessert || verkleinert ? Visibility.Visible : Visibility.Collapsed;
+            TXT_ZoomHinweis.Text = verkleinert
+                ? "Originalgrösse · 1 zurück"
+                : "Ziehen verschiebt · Doppelklick zurück · 1 = 100 %";
 
             BTN_VollbildLinks.IsHitTestVisible = !vergroessert;
             BTN_VollbildRechts.IsHitTestVisible = !vergroessert;

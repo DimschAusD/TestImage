@@ -349,12 +349,45 @@ namespace TestImage
         [ObservableProperty]
         public partial string DublettenOrdnerRestTooltip { get; set; } = string.Empty;
 
-        /// <summary>Bestimmt neu, ob der Dubletten-Ordner leer ist.</summary>
-        private void PruefeDublettenOrdnerLeer()
+        /// <summary>Zählt hoch je Prüfung; eine überholte Prüfung verwirft damit ihr Ergebnis.</summary>
+        private int _leerPrüfungStand;
+
+        /// <summary>
+        /// Bestimmt neu, ob der Dubletten-Ordner leer ist — im Hintergrund.
+        ///
+        /// Lief bis 18.10.2026 im UI-Faden: <see cref="ByteDublettenService.MisstVerbleibendeDateien"/>
+        /// geht den ganzen Ordner samt Unterordnern ein zweites Mal durch, und das am Ende
+        /// jedes Einlesens — die Liste stand schon da, und die Oberfläche fror trotzdem.
+        /// Kein Aufrufer liest das Ergebnis gleich danach; es kommt über die Bindungen an.
+        /// </summary>
+        private void PruefeDublettenOrdnerLeer() => _ = PruefeDublettenOrdnerLeerAsync();
+
+        private async Task PruefeDublettenOrdnerLeerAsync()
         {
+            string ordner = DublettenOrdner;
+            int stand = ++_leerPrüfungStand;
+
+            var mess = Stopwatch.StartNew();
+
             // Erst eine kleine Stichprobe: Für Anzeige und Tooltip reichen ein paar
             // Namen, und bei riesigen Ordnern spart es das vollständige Durchzählen.
-            var probe = ByteDublettenService.ListeVerbleibendeDateien(DublettenOrdner, 12);
+            // Zählen und Messen in einem Durchgang: Die Dateigrösse steht im
+            // Verzeichniseintrag und kostet keinen zusätzlichen Zugriff.
+            var (probe, gemessen) = await Task.Run(() =>
+            {
+                var p = ByteDublettenService.ListeVerbleibendeDateien(ordner, 12);
+                var m = p is { Count: > 0 }
+                    ? ByteDublettenService.MisstVerbleibendeDateien(ordner)
+                    : (Anzahl: -1, Bytes: 0L);
+                return (p, m);
+            });
+
+            Debug.WriteLine($"[Dubletten-Drop] Leer-Prüfung (Hintergrund): {mess.ElapsedMilliseconds} ms"
+                            + (stand != _leerPrüfungStand ? " — überholt, verworfen" : string.Empty));
+
+            // Inzwischen neu angestossen (anderer Ordner, Löschlauf): Dessen Ergebnis gilt.
+            if (stand != _leerPrüfungStand)
+                return;
 
             if (probe is null)
             {
@@ -378,11 +411,8 @@ namespace TestImage
 
             DublettenOrdnerIstLeer = false;
 
-            // Zählen und Messen in einem Durchgang: Die Dateigrösse steht im
-            // Verzeichniseintrag und kostet keinen zusätzlichen Zugriff.
-            var stand = ByteDublettenService.MisstVerbleibendeDateien(DublettenOrdner);
-            DublettenOrdnerRestDateien = stand.Anzahl;
-            DublettenOrdnerRestBytes = stand.Bytes;
+            DublettenOrdnerRestDateien = gemessen.Anzahl;
+            DublettenOrdnerRestBytes = gemessen.Bytes;
 
             var namen = probe.Select(Path.GetFileName).Take(10);
             DublettenOrdnerRestTooltip =
@@ -432,13 +462,20 @@ namespace TestImage
 
             string warnung = ByteDublettenService.PapierkorbWarnung(ordner);
 
+            // Ohne Papierkorb eine eigene Frage — Begründung bei CommandExecuteMarkierteLoeschen.
+            bool ohnePapierkorb = warnung.Length > 0;
+
             var antwort = MessageBox.Show(
-                $"Diesen Ordner in den Papierkorb verschieben?\n\n{ordner}\n\n"
+                (ohnePapierkorb
+                    ? $"Diesen Ordner ENDGÜLTIG löschen?\n\n{ordner}"
+                    : $"Diesen Ordner in den Papierkorb verschieben?\n\n{ordner}")
+                + warnung + "\n\n"
                 + "In dem Ordner liegt keine einzige Datei mehr.\n"
-                + "Falls darin noch leere Unterordner stecken, wandern diese mit in den Papierkorb.\n\n"
-                + "Zurückholen geht so: Papierkorb auf dem Desktop öffnen,\n"
-                + "den Ordner markieren, Rechtsklick, „Wiederherstellen\"."
-                + warnung,
+                + (ohnePapierkorb
+                    ? "Falls darin noch leere Unterordner stecken, werden diese mitgelöscht."
+                    : "Falls darin noch leere Unterordner stecken, wandern diese mit in den Papierkorb.\n\n"
+                      + "Zurückholen geht so: Papierkorb auf dem Desktop öffnen,\n"
+                      + "den Ordner markieren, Rechtsklick, „Wiederherstellen\"."),
                 "Leeren Ordner entfernen",
                 MessageBoxButton.YesNo,
 
@@ -449,9 +486,25 @@ namespace TestImage
             if (antwort != MessageBoxResult.Yes)
                 return;
 
-            if (ByteDublettenService.OrdnerInDenPapierkorb(ordner))
+            bool entfernt;
+            try
             {
-                DublettenStatus = $"Ordner in den Papierkorb verschoben: {ordner}";
+                // Endgültig nur, wenn die Frage oben genau das gefragt hat.
+                entfernt = ByteDublettenService.OrdnerInDenPapierkorb(ordner, endgültigErlaubt: ohnePapierkorb);
+            }
+            catch (PapierkorbVerweigertException)
+            {
+                // Versprochen war der Papierkorb, Windows hätte aber endgültig gelöscht.
+                DublettenStatus = "Ordner nicht entfernt: Windows hätte ihn endgültig gelöscht statt in den Papierkorb gelegt.";
+                PruefeDublettenOrdnerLeer();
+                return;
+            }
+
+            if (entfernt)
+            {
+                DublettenStatus = ohnePapierkorb
+                    ? $"Ordner endgültig gelöscht: {ordner}"
+                    : $"Ordner in den Papierkorb verschoben: {ordner}";
                 DublettenOrdner = string.Empty;
                 SetzeTreffer(Array.Empty<ByteDublettenTreffer>());
             }
@@ -566,6 +619,21 @@ namespace TestImage
         [ObservableProperty]
         public partial string DublettenRestzeit { get; set; } = string.Empty;
 
+        /// <summary>
+        /// Laufende Leserate der Suche in MB/s. Der Verlauf in der Ansicht tastet sie in
+        /// festem Takt ab — ein neuer Wert zeichnet dort nichts neu.
+        /// </summary>
+        [ObservableProperty]
+        public partial double DublettenLeserate { get; set; }
+
+        /// <summary>
+        /// Der Verlauf der Leserate ist zu sehen. Ab einer Suche mit Tiefenprüfung, und
+        /// danach stehen gelassen, damit man ihn nach dem Lauf noch lesen kann. Ohne
+        /// Tiefenprüfung wird kein Inhalt gelesen — dann gäbe es nur eine Nulllinie.
+        /// </summary>
+        [ObservableProperty]
+        public partial bool IsDublettenLeserateSichtbar { get; set; }
+
         /// <summary>Sperrt die Commands, solange Suche oder Löschlauf aktiv ist.</summary>
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(DublettenOptionenBedienbar))]
@@ -640,8 +708,16 @@ namespace TestImage
             }
         }
 
-        private void SetzeTreffer(System.Collections.Generic.IEnumerable<ByteDublettenTreffer> neue)
+        /// <param name="bestand">
+        /// Beide Seiten des Suchlaufs, aus dem die Treffer stammen — nur dann gibt es eine
+        /// Übersicht. Leeren und reines Auflisten lassen ihn weg.
+        /// </param>
+        private void SetzeTreffer(
+            System.Collections.Generic.IEnumerable<ByteDublettenTreffer> neue,
+            Vergleichsbestand? bestand = null)
         {
+            _trefferStand++;
+
             foreach (var alt in ByteDublettenTreffer)
                 alt.PropertyChanged -= TrefferGeaendert;
 
@@ -653,12 +729,85 @@ namespace TestImage
                 ByteDublettenTreffer.Add(t);
             }
 
+            SetzeVergleichsbestand(bestand);
             MeldeMarkierungGeaendert();
+        }
+
+        /// <summary>Zählt hoch bei jedem Setzen; ein laufendes Füllen erkennt daran, dass es überholt ist.</summary>
+        private int _trefferStand;
+
+        /// <summary>
+        /// Wie <see cref="SetzeTreffer"/>, aber für lange Listen: fügt im Zeittakt ein und
+        /// lässt alle 25 ms die Anzeige durch — nach dem Vorbild des Bilder-Drops
+        /// (OnFileDropKern), dort ist auch begründet, warum
+        /// <c>Dispatcher.Yield(Input)</c> und nicht <c>Task.Yield</c> oder <c>Task.Delay</c>.
+        ///
+        /// Jedes Add löst eine Aktualisierung der Liste aus; am Stück eingefügt fror die
+        /// Oberfläche bei tausenden Dateien ein.
+        ///
+        /// Setzt während einer Pause jemand anders die Treffer (neuer Pfad im Feld,
+        /// Ordner entfernt), bricht das Füllen ab: Sonst kämen die alten Einträge in die
+        /// neue Liste. Rückgabe: ob die Liste vollständig steht, und die längste Strecke
+        /// am Stück in ms, für die Messung.
+        /// </summary>
+        private async Task<(bool Fertig, long LängsteBlockade)> SetzeTrefferAsync(
+            System.Collections.Generic.IReadOnlyList<ByteDublettenTreffer> neue,
+            Vergleichsbestand? bestand = null)
+        {
+            int stand = ++_trefferStand;
+
+            foreach (var alt in ByteDublettenTreffer)
+                alt.PropertyChanged -= TrefferGeaendert;
+
+            ByteDublettenTreffer.Clear();
+
+            var takt = Stopwatch.StartNew();
+            long längsteBlockade = 0;
+
+            foreach (var t in neue)
+            {
+                if (takt.ElapsedMilliseconds >= 25)
+                {
+                    längsteBlockade = Math.Max(längsteBlockade, takt.ElapsedMilliseconds);
+
+                    await System.Windows.Threading.Dispatcher.Yield(
+                        System.Windows.Threading.DispatcherPriority.Input);
+                    takt.Restart();
+
+                    if (stand != _trefferStand)
+                        return (false, längsteBlockade);
+                }
+
+                t.PropertyChanged += TrefferGeaendert;
+                ByteDublettenTreffer.Add(t);
+            }
+
+            längsteBlockade = Math.Max(längsteBlockade, takt.ElapsedMilliseconds);
+
+            SetzeVergleichsbestand(bestand);
+            MeldeMarkierungGeaendert();
+            return (true, längsteBlockade);
         }
 
         #endregion
 
         #region Ordner wählen
+
+        /// <summary>
+        /// Ordner-Karte eingeklappt: nur der Kopf mit einer Kurzfassung bleibt stehen, die
+        /// Liste bekommt den Platz. Überdauert den Neustart, wie das Erklärfeld.
+        /// </summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(IsOrdnerKarteOffen))]
+        public partial bool IsOrdnerKarteEingeklappt { get; set; } = Einstellungen.OrdnerKarteEingeklappt;
+
+        /// <summary>Gegenteil von <see cref="IsOrdnerKarteEingeklappt"/>, für die Sichtbarkeit der Kartenzeilen.</summary>
+        public bool IsOrdnerKarteOffen => !IsOrdnerKarteEingeklappt;
+
+        partial void OnIsOrdnerKarteEingeklapptChanged(bool value) => Einstellungen.OrdnerKarteEingeklappt = value;
+
+        [RelayCommand]
+        private void CommandExecuteOrdnerKarteToggle() => IsOrdnerKarteEingeklappt = !IsOrdnerKarteEingeklappt;
 
         private bool CanExecuteOrdnerBearbeiten() => !IsDublettenAufgabeLäuft;
 
@@ -845,8 +994,9 @@ namespace TestImage
         /// was auf der Löschseite liegt. Die Einträge sind noch <b>nicht</b> geprüft und
         /// deshalb nicht markierbar; erst die Suche bestätigt echte Duplikate.
         ///
-        /// Bewusst ohne Vorschaubilder und in Blöcken: Auf einer langsamen Platte würde
-        /// das Einlesen sonst die Oberfläche blockieren.
+        /// Bewusst ohne Vorschaubilder. Alle Plattenzugriffe laufen im Hintergrund,
+        /// eingefügt wird im Zeittakt (<see cref="SetzeTrefferAsync"/>): Auf einer
+        /// langsamen Platte würde das Einlesen sonst die Oberfläche blockieren.
         /// </summary>
         private async Task ZeigeOrdnerInhaltAsync(string ordner, CancellationToken token)
         {
@@ -863,51 +1013,88 @@ namespace TestImage
             // Neuer Ordnerinhalt: Ein früheres Suchergebnis gilt nicht mehr.
             DublettenSucheGelaufen = false;
 
+            // Zeitmessung der Strecke, Ausgabe ins Debug-Fenster — nach dem Vorbild des
+            // Bilder-Drops (OnFileDropKern). Abschnitte mit await blockieren nicht; was
+            // zählt, ist die längste Strecke am Stück im UI-Faden.
+            var dropUhr = Stopwatch.StartNew();
+            long dropMarke = 0;
+
+            void DropTakt(string abschnitt)
+            {
+                long jetzt = dropUhr.ElapsedMilliseconds;
+                Debug.WriteLine($"[Dubletten-Drop] {abschnitt}: {jetzt - dropMarke} ms");
+                dropMarke = jetzt;
+            }
+
             try
             {
+                bool mitUnterordnern = DublettenMitUnterordnern;
+                bool alleDateitypen = DublettenAlleDateitypen;
+
                 // Verzeichnis-Auflistung selbst kann auf HDD dauern → in den Hintergrund.
                 var dateien = await Task.Run(
-                    () => ByteDublettenService.ListeDateien(
-                        ordner, DublettenMitUnterordnern, DublettenAlleDateitypen, token),
+                    () => ByteDublettenService.ListeDateien(ordner, mitUnterordnern, alleDateitypen, token),
                     token);
+
+                DropTakt($"Dateiliste ({dateien.Count} Einträge, Hintergrund)");
 
                 DublettenFortschrittMax = Math.Max(1, dateien.Count);
                 DublettenFortschrittUnbestimmt = false;
 
-                var liste = new System.Collections.Generic.List<ByteDublettenTreffer>(dateien.Count);
+                // Grössen ebenfalls im Hintergrund. Bis 18.10.2026 lief hier je Datei ein
+                // FileInfo im UI-Faden, mit 1 ms Luft alle 200 Dateien — auf einer kalten
+                // Platte stand die Oberfläche je Block. Der Fortschritt kommt über
+                // Progress<T> in den UI-Faden, wie bei der Suche.
                 var uhr = Stopwatch.StartNew();
-                long summeBisher = 0;
-
-                for (int i = 0; i < dateien.Count; i++)
+                IProgress<(int Erledigt, long Summe)> melder = new Progress<(int Erledigt, long Summe)>(stand =>
                 {
-                    token.ThrowIfCancellationRequested();
+                    DublettenFortschritt = stand.Erledigt;
+                    DublettenStatus = $"Ordner wird gelesen … {stand.Erledigt} / {dateien.Count}"
+                        + RestzeitZusatz(uhr.Elapsed, stand.Erledigt, dateien.Count);
+                    DublettenEinlesenHinweis = $"liest … {stand.Erledigt} / {dateien.Count} · {GroesseText(stand.Summe)}";
+                });
 
-                    long groesse;
-                    try { groesse = new FileInfo(dateien[i]).Length; }
-                    catch { groesse = 0; }
+                var liste = await Task.Run(() =>
+                {
+                    var ergebnis = new System.Collections.Generic.List<ByteDublettenTreffer>(dateien.Count);
+                    long summeBisher = 0;
 
-                    summeBisher += groesse;
-
-                    liste.Add(new ByteDublettenTreffer
+                    for (int i = 0; i < dateien.Count; i++)
                     {
-                        ReferenzDatei = string.Empty,   // noch nicht verglichen
-                        DublettenDatei = dateien[i],
-                        GroesseBytes = groesse,
-                        IstMarkiert = false             // nichts vormerken, was ungeprüft ist
-                    });
+                        token.ThrowIfCancellationRequested();
 
-                    // Nur gelegentlich melden und Luft lassen, sonst erstickt die UI.
-                    if ((i + 1) % 200 == 0 || i == dateien.Count - 1)
-                    {
-                        DublettenFortschritt = i + 1;
-                        DublettenStatus = $"Ordner wird gelesen … {i + 1} / {dateien.Count}"
-                            + RestzeitZusatz(uhr.Elapsed, i + 1, dateien.Count);
-                        DublettenEinlesenHinweis = $"liest … {i + 1} / {dateien.Count} · {GroesseText(summeBisher)}";
-                        await Task.Delay(1, token);
+                        long groesse;
+                        try { groesse = new FileInfo(dateien[i]).Length; }
+                        catch { groesse = 0; }
+
+                        summeBisher += groesse;
+
+                        ergebnis.Add(new ByteDublettenTreffer
+                        {
+                            ReferenzDatei = string.Empty,   // noch nicht verglichen
+                            DublettenDatei = dateien[i],
+                            GroesseBytes = groesse,
+                            IstMarkiert = false             // nichts vormerken, was ungeprüft ist
+                        });
+
+                        // Nur gelegentlich melden, sonst stauen sich die Meldungen im UI-Faden.
+                        if ((i + 1) % 200 == 0 || i == dateien.Count - 1)
+                            melder.Report((i + 1, summeBisher));
                     }
-                }
 
-                SetzeTreffer(liste);
+                    return ergebnis;
+                }, token);
+
+                DropTakt($"Grössen ({liste.Count} Dateien, Hintergrund)");
+
+                var (fertig, längsteBlockade) = await SetzeTrefferAsync(liste);
+
+                DropTakt($"Einfügen ({liste.Count} Einträge, längste Blockade {längsteBlockade} ms)");
+
+                // Unterwegs hat jemand anders die Liste gesetzt (neuer Pfad im Feld) —
+                // dessen Einlesen folgt, dieser Stand ist hinfällig.
+                if (!fertig)
+                    return;
 
                 long summe = liste.Sum(t => t.GroesseBytes);
                 DublettenStatus = liste.Count == 0
@@ -928,6 +1115,7 @@ namespace TestImage
                 DublettenFortschritt = 0;
                 DublettenFortschrittUnbestimmt = false;
                 IsDublettenAufgabeLäuft = false;
+
                 PruefeDublettenOrdnerLeer();
             }
         }
@@ -981,6 +1169,8 @@ namespace TestImage
             DublettenFortschrittMax = 1000;
             DublettenFortschrittUnbestimmt = true;   // Umfang noch unbekannt
             DublettenRestzeit = string.Empty;
+            DublettenLeserate = 0;
+            IsDublettenLeserateSichtbar = DublettenTiefenpruefung;
 
             // Das Urteil des vorigen Laufs gilt nicht mehr, sobald neu gesucht wird.
             LeereGleichstand();
@@ -1040,11 +1230,20 @@ namespace TestImage
                     fortschritt,
                     token,
                     nichtLesbar,
-                    protokoll);
+                    protokoll,
+                    new Progress<double>(rate => DublettenLeserate = rate));
 
                 token.ThrowIfCancellationRequested();
 
-                SetzeTreffer(treffer);
+                // Im Zeittakt wie beim Einlesen: Tausende Treffer am Stück eingefügt
+                // hielten die Oberfläche an.
+                var messEinfügen = Stopwatch.StartNew();
+                var (fertig, längsteBlockade) = await SetzeTrefferAsync(treffer, new Vergleichsbestand(
+                    protokoll.AlleKandidaten, protokoll.AlleReferenzen, nichtLesbar));
+                Debug.WriteLine($"[Dubletten-Suche] Einfügen ({treffer.Count} Treffer): {messEinfügen.ElapsedMilliseconds} ms, längste Blockade {längsteBlockade} ms");
+
+                if (!fertig)
+                    return;
 
                 // Ab jetzt heisst „leere Liste" wirklich „nichts gefunden".
                 DublettenSucheGelaufen = true;
@@ -1369,16 +1568,27 @@ namespace TestImage
                       : $"\nBei {abweichend} davon ist das Gegenstück im Bestand sogar\n"
                         + "unterschiedlich gross — dort ist es sicher nicht dieselbe Datei.");
 
+            // Ohne Papierkorb (NAS, exFAT …) eine andere Frage, nicht dieselbe mit einem
+            // Nachsatz: Vorher stand „Nichts wird endgültig gelöscht" samt Anleitung zum
+            // Zurückholen da, und die Warnung kam erst ganz unten — sie widersprach dem
+            // Satz darüber und ging neben ihm unter.
+            bool ohnePapierkorb = warnung.Length > 0;
+
             var antwort = MessageBox.Show(
-                $"{zuLoeschen.Count} Dublette(n) in den Papierkorb verschieben?\n\n" +
+                (ohnePapierkorb
+                    ? $"{zuLoeschen.Count} Dublette(n) ENDGÜLTIG löschen?"
+                    : $"{zuLoeschen.Count} Dublette(n) in den Papierkorb verschieben?") +
+                warnung + "\n\n" +
                 $"Es werden {DublettenMarkierteGroesseText} frei.\n" +
                 "Der Referenzbestand bleibt unangetastet." +
-                namensWarnung + "\n\n" +
-                "Nichts wird endgültig gelöscht. Zurückholen geht so:\n" +
-                "Papierkorb auf dem Desktop öffnen, die Dateien markieren,\n" +
-                "Rechtsklick, „Wiederherstellen\" — sie landen wieder\n" +
-                "an ihrem ursprünglichen Ort." +
-                warnung,
+                namensWarnung +
+                (ohnePapierkorb
+                    ? string.Empty
+                    : "\n\n" +
+                      "Nichts wird endgültig gelöscht. Zurückholen geht so:\n" +
+                      "Papierkorb auf dem Desktop öffnen, die Dateien markieren,\n" +
+                      "Rechtsklick, „Wiederherstellen\" — sie landen wieder\n" +
+                      "an ihrem ursprünglichen Ort."),
                 "Byte-Duplikate aufräumen",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning,
@@ -1391,10 +1601,19 @@ namespace TestImage
             DublettenFortschritt = 0;
             DublettenFortschrittMax = zuLoeschen.Count;
             DublettenRestzeit = string.Empty;
-            DublettenStatus = $"Wird in den Papierkorb verschoben … 0 von {zuLoeschen.Count}";
+            string wohin = ohnePapierkorb ? "endgültig gelöscht" : "in den Papierkorb verschoben";
+            DublettenStatus = $"Wird {wohin} … 0 von {zuLoeschen.Count}";
 
+            // erledigt = bearbeitet (treibt den Balken), weg = tatsächlich gelöscht bzw.
+            // verschoben. Zwei Zähler, weil sich „weg" aus „erledigt − fehler" nur
+            // ergibt, solange jeder Fehler auch als bearbeitet gezählt ist.
             int erledigt = 0;
+            int weg = 0;
             int fehler = 0;
+
+            // Teil von „fehler": Dateien, die Windows endgültig gelöscht hätte, obwohl
+            // die Rückfrage den Papierkorb versprochen hat. Sie bleiben liegen.
+            int nichtImPapierkorb = 0;
             var uhr = Stopwatch.StartNew();
 
             try
@@ -1406,19 +1625,32 @@ namespace TestImage
                     try
                     {
                         // Sicherheitsnetz: nie löschen, wenn das Gegenstück fehlt.
+                        //
+                        // Kein continue: Vorher sprang es hier am Fortschritt vorbei.
+                        // Die Datei zählte als Fehler, aber nicht als bearbeitet — der
+                        // Balken lief nicht voll, und „verschoben" stand um genau diese
+                        // Dateien zu niedrig da.
                         if (!File.Exists(treffer.ReferenzDatei))
                         {
                             fehler++;
-                            continue;
                         }
-
-                        await Task.Run(() => ByteDublettenService.InDenPapierkorb(treffer.DublettenDatei), token);
-                        treffer.IstGeloescht = true;
-                        treffer.IstMarkiert = false;
+                        else
+                        {
+                            // Endgültig nur, wenn die Rückfrage genau das gefragt hat.
+                            await Task.Run(() => ByteDublettenService.InDenPapierkorb(treffer.DublettenDatei, endgültigErlaubt: ohnePapierkorb), token);
+                            treffer.IstGeloescht = true;
+                            treffer.IstMarkiert = false;
+                            weg++;
+                        }
                     }
                     catch (OperationCanceledException)
                     {
                         throw;
+                    }
+                    catch (PapierkorbVerweigertException)
+                    {
+                        fehler++;
+                        nichtImPapierkorb++;
                     }
                     catch
                     {
@@ -1427,29 +1659,40 @@ namespace TestImage
 
                     DublettenFortschritt = ++erledigt;
                     DublettenStatus =
-                        $"Wird in den Papierkorb verschoben … {erledigt} von {zuLoeschen.Count}";
+                        $"Wird {wohin} … {erledigt} von {zuLoeschen.Count}";
                     DublettenRestzeit = SchaetzeRestzeit(uhr.Elapsed, erledigt, zuLoeschen.Count);
                 }
 
+                string gründe = nichtImPapierkorb == 0
+                    ? "gesperrt oder Referenzdatei fehlt"
+                    : nichtImPapierkorb == fehler
+                        ? "Windows hätte sie endgültig gelöscht statt in den Papierkorb gelegt"
+                        : $"{nichtImPapierkorb} davon hätte Windows endgültig gelöscht statt in den Papierkorb gelegt, die übrigen gesperrt oder Referenzdatei fehlt";
+
                 DublettenStatus = fehler == 0
-                    ? $"{erledigt} Dublette(n) in den Papierkorb verschoben."
-                    : $"{erledigt - fehler} verschoben, {fehler} übersprungen (gesperrt oder Referenzdatei fehlt).";
+                    ? $"{weg} Dublette(n) {wohin}."
+                    : $"{weg} {(ohnePapierkorb ? "gelöscht" : "verschoben")}, {fehler} übersprungen ({gründe}).";
             }
             catch (OperationCanceledException)
             {
-                DublettenStatus = $"Abgebrochen — {erledigt} Dublette(n) bereits im Papierkorb.";
+                // weg statt erledigt: Übersprungene sind nicht im Papierkorb.
+                DublettenStatus = ohnePapierkorb
+                    ? $"Abgebrochen — {weg} Dublette(n) bereits endgültig gelöscht."
+                    : $"Abgebrochen — {weg} Dublette(n) bereits im Papierkorb.";
             }
             finally
             {
                 DublettenRestzeit = string.Empty;
                 DublettenFortschritt = 0;
                 MeldeMarkierungGeaendert();
+                AktualisiereÜbersichtsZähler();
                 IsDublettenAufgabeLäuft = false;
 
                 // Der Ordnervergleich beschrieb den Stand vor dem Löschen. Sobald etwas
                 // weg ist, gilt er nicht mehr – „deckungsgleich" stünde sonst über einem
-                // Ordner, aus dem gerade alles verschwunden ist.
-                if (erledigt > 0)
+                // Ordner, aus dem gerade alles verschwunden ist. Wurde alles nur
+                // übersprungen, ist nichts weg, und der Vergleich gilt weiter.
+                if (weg > 0)
                     LeereGleichstand();
 
                 // Nach dem Löschlauf ist der Ordner womöglich leer – dann darf er weg.

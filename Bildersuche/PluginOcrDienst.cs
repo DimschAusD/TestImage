@@ -38,7 +38,7 @@ namespace TestImage.Bildersuche
     /// Liest Text, den die Windows-OCR im ganzen Bild nicht findet: schräge
     /// Beschriftung, helle Schrift auf unruhigem Grund (Karten, Luftbilder).
     ///
-    /// Das Plugin (<c>Ocr.Core.dll</c>) sucht die Textzeilen in beliebiger
+    /// Das Plugin (<c>Ocr.Nativ.dll</c>) sucht die Textzeilen in beliebiger
     /// Neigung und liest sie ab Fassung 0.0.3 selbst. Auf dem Kartenausschnitt,
     /// an dem gemessen wurde, liest es 9 von 12 Strassennamen fehlerfrei in
     /// 0,8 s; über die Windows-OCR je Zeile waren es 5 in 2,1 s, die Windows-OCR
@@ -56,7 +56,7 @@ namespace TestImage.Bildersuche
     ///
     /// <b>Das Plugin liegt nicht im Repo.</b> Es kommt aus einem eigenen Projekt
     /// und wird als DLL eingelegt: <c>lib\Ocr.Vertrag.dll</c> (Schnittstellen)
-    /// und <c>lib\Plugins\Ocr.Core.dll</c> (Verfahren), beide in der .gitignore.
+    /// und <c>lib\Plugins\Ocr.Nativ.dll</c> (Verfahren), beide in der .gitignore.
     /// Fehlen sie, setzt TestImage.csproj <c>OCR_PLUGIN</c> nicht, und von dieser
     /// Klasse bleibt der untere Zweig übrig: <see cref="IstVerfuegbar"/> meldet
     /// <c>false</c>, die beiden Suchen geben <c>null</c>. Die Aufrufstellen

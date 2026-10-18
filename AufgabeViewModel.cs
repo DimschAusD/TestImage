@@ -80,6 +80,7 @@ namespace TestImage
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteBildInsBesondersVerschiebenCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteAlleBilderMiteinanderAufByteGleichheitPrüfenCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteAlleBilderSHA256AbgleichPrüfenCommand))]
+        [NotifyCanExecuteChangedFor(nameof(CommandExecuteDoppelteAblegenCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteAlleBilderNeuEinlesenCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteOrdnerEineEbeneHochCommand))]
         // Gegenstück zur Sperre im Indexieren: Läuft ein Abgleich, ist der Index-Knopf aus.
@@ -2517,6 +2518,9 @@ namespace TestImage
                     DisplayImage = gr;
                 });
 
+                // In Originalgrösse die volle Auflösung nachreichen.
+                _ = LadeOriginalBildAsync(path);
+
                 // Jetzt steht das Bild – erst ab hier darf der Vorauslauf an die Platte.
                 VorratNachfüllen(path, breite, hoehe, decodeWidth, decodeHeight, kl, gr);
 
@@ -2616,6 +2620,9 @@ namespace TestImage
                 {
                     DisplayImage = gr;
                 });
+
+                // In Originalgrösse die volle Auflösung nachreichen.
+                _ = LadeOriginalBildAsync(path);
 
                 // Erst ab hier darf der Vorauslauf an die Platte. Die Dateiprüfung
                 // weiter unten liest ebenfalls von ihr — beide zusammen sind immer noch
@@ -2857,6 +2864,140 @@ namespace TestImage
             {
                 ImageStretch = Stretch.Uniform;
             }
+        }
+
+        /// <summary>
+        /// Das Bild in voller Auflösung — nur in der Stellung Originalgrösse und nur, wenn
+        /// die Datei grösser ist als der Bildschirm.
+        ///
+        /// <b>Warum es das braucht.</b> <see cref="DisplayImage"/> ist auf Bildschirmgrösse
+        /// dekodiert. Stretch.None zeigte deshalb nicht die Bildpunkte der Datei, sondern
+        /// dieses verkleinerte Bild: Bei einem grossen Foto stand nach dem Umschalten
+        /// „22 %" statt 100 %, und Einzelheiten, für die man umschaltet, fehlten.
+        ///
+        /// Nur auf ausdrücklichen Wunsch geladen und beim Zurückschalten sofort verworfen:
+        /// Ein Foto mit 10.000 Punkten Breite belegt entpackt mehrere hundert MB.
+        ///
+        /// Dasselbe gilt für den Zoom im Bildmodus: Dort wurde das verkleinerte Bild
+        /// hochgezogen und wirkte verwaschen. Die Vollbildansicht fordert das Original
+        /// beim Hineinzoomen an und gibt es beim Zurückfahren wieder frei.
+        /// </summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(AnzeigeBild))]
+        [NotifyPropertyChangedFor(nameof(VollbildBild))]
+        public partial BitmapSource? OriginalBild { get; set; }
+
+        /// <summary>
+        /// Was imgVollbild zeigt: die volle Auflösung, sobald sie da ist, sonst das
+        /// dekodierte Bild. Ohne Kontur — die gehört nur zur Normalansicht.
+        /// </summary>
+        public BitmapSource? VollbildBild => OriginalBild ?? DisplayImage;
+
+        /// <summary>Die Vollbildansicht ist hineingezoomt und braucht das Original.</summary>
+        private bool _zoomBrauchtOriginal;
+
+        /// <summary>Originalgrösse in der Normalansicht oder Zoom im Bildmodus.</summary>
+        private bool OriginalGebraucht => ImageStretch == Stretch.None || _zoomBrauchtOriginal;
+
+        /// <summary>Aufruf aus der Vollbildansicht, sobald sie über das Einpassen hinaus zoomt.</summary>
+        public void OriginalBildFürZoomAnfordern()
+        {
+            _zoomBrauchtOriginal = true;
+            _ = LadeOriginalBildAsync(SelectedBildchen?.BName);
+        }
+
+        /// <summary>Aufruf aus der Vollbildansicht, wenn sie wieder eingepasst ist.</summary>
+        public void OriginalBildFürZoomFreigeben()
+        {
+            _zoomBrauchtOriginal = false;
+
+            if (!OriginalGebraucht)
+                OriginalBildVerwerfen();
+        }
+
+        /// <summary>
+        /// True, solange die volle Auflösung geladen wird. Hängt an
+        /// <see cref="WartenLäuft"/> und zeigt damit die Schlange: Zwischen dem
+        /// verkleinerten Bild und dem Original vergeht bei grossen Dateien eine spürbare
+        /// Zeit, in der sonst nichts verriet, dass noch etwas kommt.
+        /// </summary>
+        [ObservableProperty]
+        public partial bool OriginalBildLädt { get; set; }
+
+        partial void OnOriginalBildLädtChanged(bool value) =>
+            OnPropertyChanged(nameof(WartenLäuft));
+
+        /// <summary>Pfad, für den <see cref="OriginalBild"/> liegt oder gerade lädt.</summary>
+        private string? _originalBildPfad;
+
+        /// <summary>Zählt hoch, sobald ein laufendes Laden nicht mehr gebraucht wird.</summary>
+        private int _originalBildLauf;
+
+        partial void OnImageStretchChanged(Stretch value)
+        {
+            if (value == Stretch.None)
+                _ = LadeOriginalBildAsync(SelectedBildchen?.BName);
+            else if (!OriginalGebraucht)
+                OriginalBildVerwerfen();
+        }
+
+        private void OriginalBildVerwerfen()
+        {
+            _originalBildLauf++;
+            _originalBildPfad = null;
+            OriginalBild = null;
+
+            // Ein verworfenes Laden setzt das Flag nicht mehr zurück (siehe Lauf-Prüfung
+            // in LadeOriginalBildAsync) — also hier.
+            OriginalBildLädt = false;
+        }
+
+        /// <summary>
+        /// Lädt die Datei ohne Verkleinerung, falls Originalgrösse eingestellt ist und das
+        /// angezeigte Bild nicht schon alle Bildpunkte hat.
+        /// </summary>
+        private async Task LadeOriginalBildAsync(string? pfad)
+        {
+            if (!OriginalGebraucht || string.IsNullOrEmpty(pfad) || _originalBildPfad == pfad)
+                return;
+
+            // Passt die Datei auf den Bildschirm, wurde sie unverkleinert dekodiert —
+            // DisplayImage ist dann schon das Original. Unbekannte Masse: ebenso nichts tun.
+            var (monitorBreite, monitorHöhe) = MieneServices.GetMonitorDecodeSize();
+            var (dekodierBreite, _) = DekodierGrösseRechnen(
+                OriginalImageWidth, OriginalImageHeight, monitorBreite, monitorHöhe);
+
+            if (OriginalImageWidth <= 0 || dekodierBreite >= OriginalImageWidth)
+                return;
+
+            int lauf = ++_originalBildLauf;
+            int erwarteteBreite = OriginalImageWidth;
+            _originalBildPfad = pfad;
+
+            BitmapSource bild;
+            OriginalBildLädt = true;
+            try
+            {
+                bild = await Task.Run(() => MieneServices.CreateBitmap(pfad));
+            }
+            finally
+            {
+                // Nur der eigene Lauf nimmt das Flag zurück — ein inzwischen neu
+                // gestarteter hat es wieder gesetzt und ist noch nicht fertig.
+                if (lauf == _originalBildLauf)
+                    OriginalBildLädt = false;
+            }
+
+            if (lauf != _originalBildLauf || !OriginalGebraucht)
+                return;
+
+            // CreateBitmap liefert bei einem Lesefehler einen leeren Platzhalter statt
+            // einer Ausnahme. Der hätte nicht die Breite der Datei — dann lieber beim
+            // verkleinerten Bild bleiben als eine leere Fläche zeigen.
+            if (bild.PixelWidth != erwarteteBreite)
+                return;
+
+            OriginalBild = bild;
         }
 
         #endregion
@@ -3108,6 +3249,21 @@ namespace TestImage
         [RelayCommand(CanExecute = nameof(CanExecuteSuchenGleichesBildByteVergleich), IncludeCancelCommand = true)]
         private async Task CommandExecuteSuchenGleichesBildByteVergleich(CancellationToken token)
         {
+            // Wie beim Grau-Abgleich: ohne Vergleichsbild kein Massstab. Ist es auf der
+            // Platte schon weg (von Hand gelöscht), schlüge jeder Vergleich fehl.
+            // Vor dem try, damit das finally die Meldung nicht überschreibt.
+            if (SelectedBildchen is null)
+            {
+                LabelDropContent = "Kein Bild gewählt — der Byte-Abgleich vergleicht mit dem angezeigten Bild.";
+                return;
+            }
+
+            if (!File.Exists(SelectedBildchen.BName))
+            {
+                LabelDropContent = "Das angezeigte Bild gibt es nicht mehr — gelöscht oder verschoben.";
+                return;
+            }
+
             var sw = Stopwatch.StartNew();
             try
             {
@@ -3146,6 +3302,32 @@ namespace TestImage
             int lastPercent = 0;
             CountInnerZählerTest = 1;
 
+            string vergleichsbild = SelectedBildchen!.BName;
+
+            // Gleich, ungleich, oder null = nicht vergleichbar. Eine Datei, die noch in der
+            // Liste steht, aber auf der Platte fehlt (im Explorer gelöscht) oder gerade
+            // gesperrt ist, warf hier eine Ausnahme — die brach Parallel.ForEachAsync für
+            // alle ab, das leere catch des Commands schluckte sie, und der Lauf endete
+            // sofort ohne Wirkung. Wie beim Grau-Abgleich bleibt so eine Datei stehen.
+            async Task<bool?> VergleicheAsync(string ziel)
+            {
+                if (ziel == vergleichsbild || !File.Exists(ziel))
+                    return null;
+
+                try
+                {
+                    return await MieneServices.IsFileGleichAsync(vergleichsbild, ziel, token);
+                }
+                catch (IOException)
+                {
+                    return null;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    return null;
+                }
+            }
+
             if (MultiByteParallelGleichheit)
             {
                 //
@@ -3167,9 +3349,7 @@ namespace TestImage
 
                     //Console.WriteLine($"Task {item} gestartet.");
                     //await Task.Delay(1000); // Simuliert Arbeit
-                    var gleich = await MieneServices.IsFileGleichAsync(SelectedBildchen.BName, filep.BName, token);
-
-                    if (!gleich)
+                    if (await VergleicheAsync(filep.BName) == false)
                     {
                         results.Add(filep.BName);
                     }
@@ -3226,14 +3406,10 @@ namespace TestImage
                     progressStück?.Report(pgs);
                     LabelDropContent = pgs.Restzeit;
 
-                    if (File.Exists(item.BName) & (item.BName != SelectedBildchen?.BName))
+                    if (await VergleicheAsync(item.BName) == false)
                     {
-                        var gleich = await MieneServices.IsFileGleichAsync(SelectedBildchen?.BName, item.BName, token);
-                        if (!gleich)
-                        {
-                            // Bildchen aus der Collection entfernen
-                            OcAufgabens.Remove(item);
-                        }
+                        // Bildchen aus der Collection entfernen
+                        OcAufgabens.Remove(item);
                     }
                 }
             }
@@ -3926,11 +4102,15 @@ namespace TestImage
         private async Task CommandExecuteAlleBilderSHA256AbgleichPrüfen(CancellationToken token)
         {
             var sw = Stopwatch.StartNew();
+            string hinweis = string.Empty;
             try
             {
                 PrüfungLäuft = true;
 
-                await MeTa_AlleBilderSHA256AbgleichPrüfenAsync(token);
+                if (!await MeTa_AlleBilderSHA256AbgleichPrüfenAsync(token))
+                {
+                    hinweis = "Keine Doppelten gefunden — die Liste bleibt unverändert.  ";
+                }
             }
             catch (Exception)
             {
@@ -3939,14 +4119,15 @@ namespace TestImage
             finally
             {
                 PrüfungLäuft = false;
-                LabelDropContent = "Gs  " + sw.Elapsed.TotalSeconds.ToString("F2") + " Sek";
+                LabelDropContent = hinweis + "Gs  " + sw.Elapsed.TotalSeconds.ToString("F2") + " Sek";
                 PercentageValueVerschieben = 0.0;
                 AufgabenView.Refresh();
             }
 
         }
 
-        private async Task MeTa_AlleBilderSHA256AbgleichPrüfenAsync(CancellationToken token)
+        /// <returns><c>false</c>, wenn kein einziges Paar gefunden wurde — dann bleibt die Liste, wie sie war.</returns>
+        private async Task<bool> MeTa_AlleBilderSHA256AbgleichPrüfenAsync(CancellationToken token)
         {
             // throw new NotImplementedException();
             // 2054
@@ -4005,7 +4186,14 @@ namespace TestImage
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        nichtLesbar.Add(filep.BName);
+                        // Nur stehen lassen, was noch da ist: Eine im Explorer gelöschte
+                        // Datei ist kein Duplikat mehr, sondern ein toter Eintrag — sie
+                        // stünde sonst zwischen den Gleichen und zeigte nichts.
+                        if (File.Exists(filep.BName))
+                        {
+                            nichtLesbar.Add(filep.BName);
+                        }
+
                         hash2 = string.Empty;
                     }
 
@@ -4127,6 +4315,15 @@ namespace TestImage
 
 
                 CountInnerZählerTest = 0;
+
+                // Kein Paar: nichts aussortieren. Sonst flog die ganze Liste heraus — übrig
+                // blieb nur das angezeigte Bild ohne Listeneintrag, und über ihm der
+                // Hinweis „Bild hier ablegen" der leeren Liste.
+                if (results2.IsEmpty)
+                {
+                    return false;
+                }
+
                 // Bildchen aus der Collection entfernen
 
                 // Rückwärts durchlaufen, damit Indizes nicht verschoben werden
@@ -4144,6 +4341,44 @@ namespace TestImage
 
                 }
 
+                // Gleiche nebeneinander. Nach Namen sortiert standen die Mitglieder einer
+                // Gruppe verstreut zwischen anderen Gruppen — „a.jpg" neben „b.jpg", obwohl
+                // a zu x und b zu y gehört. Die Gruppen folgen einander in der Namensfolge
+                // ihres ersten Bildes, innerhalb einer Gruppe nach Namen; nicht lesbare
+                // Dateien ans Ende.
+                //
+                // Wie bei „Treffer übernehmen": CustomSort aus, sonst ordnete die Ansicht
+                // wieder nach Namen. Das nächste Einlesen setzt die Namensfolge zurück.
+                var hashJeName = results2.GroupBy(r => r.Name).ToDictionary(g => g.Key, g => g.First().Hash);
+                var namensfolge = new NaturalStringComparer();
+
+                var reihenfolge = OcAufgabens
+                    .Where(b => hashJeName.ContainsKey(b.BName))
+                    .GroupBy(b => hashJeName[b.BName])
+                    .Select(g => g.OrderBy(b => b.BName, namensfolge).ToList())
+                    .OrderBy(g => g[0].BName, namensfolge)
+                    .SelectMany(g => g)
+                    .Concat(OcAufgabens.Where(b => !hashJeName.ContainsKey(b.BName)).OrderBy(b => b.BName, namensfolge))
+                    .ToList();
+
+                object? gewählt = AufgabenView.CurrentItem;
+                AufgabenView.CustomSort = null;
+
+                // Move statt Clear/Add: Die Einträge bleiben dieselben, samt Markierungen.
+                for (int i = 0; i < reihenfolge.Count; i++)
+                {
+                    int alt = OcAufgabens.IndexOf(reihenfolge[i]);
+                    if (alt != i)
+                    {
+                        OcAufgabens.Move(alt, i);
+                    }
+                }
+
+                if (gewählt != null)
+                {
+                    AufgabenView.MoveCurrentTo(gewählt);
+                }
+
                 pgsL = new CLProgressStückzahl(started, 100, (long)(3D / 3D * 100D), false);
                 progressStück?.Report(pgsL);
 
@@ -4151,6 +4386,8 @@ namespace TestImage
 
 
             }
+
+            return true;
         }
         #endregion
 
@@ -4888,6 +5125,7 @@ namespace TestImage
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteVerschiebenZurückCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteFavSortierenCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteOrdnerEineEbeneHochCommand))]
+        [NotifyCanExecuteChangedFor(nameof(CommandExecuteDoppelteAblegenCommand))]
         public partial bool IndexLaeuft { get; set; }
 
         /// <summary>Fortschritt der Indexierung in Prozent (0..100).</summary>
