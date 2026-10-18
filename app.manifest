@@ -4,22 +4,27 @@
   Zeichen für Zeichen der bisherige Inhalt (asInvoker, kein uiAccess) — er muss hier
   stehen bleiben, sonst fiele er mit dem Standard-Manifest weg.
 
-  Neu ist ausschliesslich longPathAware.
+  HIER KEIN longPathAware EINTRAGEN. Es stand hier einmal, um dem Papierkorb Pfade
+  über 260 Zeichen zu ermöglichen, und bewirkte das Gegenteil.
 
-  Warum überhaupt: Verwaltete Dateizugriffe (Directory.EnumerateFiles, FileStream,
-  FileInfo) kommen in .NET auch ohne dieses Manifest mit Pfaden über 260 Zeichen
-  zurecht — die Laufzeit setzt intern das Präfix \\?\ davor. Nicht davon erfasst sind
-  Aufrufe, die über die Windows-Shell laufen; hier betrifft das den Papierkorb
-  (Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile/DeleteDirectory, darunter
-  SHFileOperation). Die Shell nimmt kein \\?\ entgegen und richtet sich stattdessen
-  danach, ob der Prozess als longPathAware angemeldet ist.
+  Gemessen am 18.10.2026 (Windows 11, LongPathsEnabled = 1) mit
+  Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile/DeleteDirectory und
+  RecycleOption.SendToRecycleBin — genau den Aufrufen von „Markierte löschen" und
+  „Leeren Ordner entfernen":
 
-  Zweite Voraussetzung ist die Windows-Einstellung
-  HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled = 1
-  (Gruppenrichtlinie „Lange Win32-Pfade aktivieren"). Sie gilt für den ganzen Rechner
-  und lässt sich aus der Anwendung heraus nicht setzen. Steht sie auf 0, bleibt der
-  Papierkorb bei über 260 Zeichen aussen vor; das Suchen und Vergleichen läuft
-  trotzdem, weil es ohne die Shell auskommt.
+  Mit longPathAware wurden Dateien über 260 Zeichen, Dateien in Ordnern über
+  260 Zeichen und leere Ordner über 260 Zeichen ENDGÜLTIG gelöscht — still, ohne
+  Ausnahme, nicht im Papierkorb. Grund: Darunter läuft SHFileOperation mit
+  FOF_NOCONFIRMATION; kann die Shell nicht in den Papierkorb legen, beantwortet sie
+  die Rückfrage „endgültig löschen?" selbst mit Ja.
+
+  Ohne longPathAware landeten alle diese Fälle im Papierkorb (Ursprung dort als
+  \\?\C:\… vermerkt) und liessen sich über „Wiederherstellen" an den alten Ort
+  zurückholen. Ein kurzer Ordner mit tiefen leeren Unterordnern ging in beiden
+  Fällen richtig.
+
+  Verwaltete Dateizugriffe (Directory.EnumerateFiles, FileStream, FileInfo) brauchen
+  das Manifest für lange Pfade nicht — die Laufzeit setzt \\?\ selbst davor.
 -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity version="1.0.0.0" name="MyApplication.app"/>
@@ -30,9 +35,4 @@
       </requestedPrivileges>
     </security>
   </trustInfo>
-  <application xmlns="urn:schemas-microsoft-com:asm.v3">
-    <windowsSettings>
-      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
-    </windowsSettings>
-  </application>
 </assembly>

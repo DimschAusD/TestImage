@@ -182,7 +182,10 @@ namespace TestImage.Ansichten
         {
             try
             {
-                return e.Data.GetDataPresent(DataFormats.FileDrop);
+                // Ein Bild aus der eigenen Miniaturleiste zählt nicht: Es soll in eine
+                // andere Anwendung, nicht den Ordner neu einlesen lassen.
+                return e.Data.GetDataPresent(DataFormats.FileDrop)
+                    && !FileDragDropHelper.IstEigenerZug(e);
             }
             catch
             {

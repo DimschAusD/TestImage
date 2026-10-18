@@ -52,7 +52,7 @@ namespace TestImage
         /// nur <see cref="DisplayImage"/> setzt.
         /// </summary>
         public BitmapSource? AnzeigeBild =>
-            ZeigeKontur && KonturImage is not null ? KonturImage : DisplayImage;
+            ZeigeKontur && KonturImage is not null ? KonturImage : OriginalBild ?? DisplayImage;
 
         /// <summary>
         /// True, solange überhaupt ein Bild angezeigt wird. Schaltet TGL_KonturAnzeigen ab,
@@ -79,7 +79,12 @@ namespace TestImage
         /// </summary>
         partial void OnDisplayImageChanged(BitmapSource? value)
         {
+            // Zuerst: Die volle Auflösung gehört zum vorigen Bild. Liefe das danach,
+            // zeigte AnzeigeBild beim Melden darunter noch einmal das alte Bild.
+            OriginalBildVerwerfen();
+
             OnPropertyChanged(nameof(AnzeigeBild));
+            OnPropertyChanged(nameof(VollbildBild));
             OnPropertyChanged(nameof(HatBild));
 
             if (ZeigeKontur)

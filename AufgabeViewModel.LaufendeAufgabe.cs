@@ -46,6 +46,28 @@ namespace TestImage
         public bool AufgabeLäuft => IndexLaeuft || PruefungOhneBildladen || WasserzeichenAufgabeLäuft;
 
         /// <summary>
+        /// Für das Taskleisten-Symbol: alles aus <see cref="AufgabeLäuft"/>, dazu die
+        /// Dubletten-Vorgänge (Ordner einlesen, Suche, Papierkorb).
+        ///
+        /// Eigene Eigenschaft statt die Dubletten in <see cref="AufgabeLäuft"/> zu
+        /// nehmen: Daran hängen auch der Warte-Ring, das Fensterwackeln und die Sperre
+        /// von „Meldung schliessen" — eine lange Suche im Netz hätte den Ring über dem
+        /// Bild stundenlang laufen lassen und ihn damit als Blockade-Anzeige entwertet.
+        /// </summary>
+        public bool TaskleisteLäuft => AufgabeLäuft || IsDublettenAufgabeLäuft;
+
+        /// <summary>
+        /// Fortschritt für das Taskleisten-Symbol in Prozent. Ein Vorgang aus
+        /// <see cref="AufgabeLäuft"/> hat Vorrang, sonst der Dubletten-Vorgang. Dessen
+        /// Maximum wechselt (Promille bei der Suche, Stückzahl beim Einlesen und
+        /// Löschen); unbestimmt heisst 0, dann läuft die Schraffur.
+        /// </summary>
+        public double TaskleisteFortschritt =>
+            AufgabeLäuft ? AufgabeFortschritt
+            : !IsDublettenAufgabeLäuft || DublettenFortschrittUnbestimmt || DublettenFortschrittMax <= 0 ? 0
+            : 100.0 * DublettenFortschritt / DublettenFortschrittMax;
+
+        /// <summary>
         /// Es wird auf etwas gewartet — anders als bei <see cref="AufgabeLäuft"/> zählt
         /// hier das Laden des Bildes mit.
         ///
@@ -59,7 +81,8 @@ namespace TestImage
         public bool WartenLäuft =>
             AufgabeLäuft
             || CommandExecuteKleinesBildGrossesBildLadenCommand.IsRunning
-            || OrdnerEinlesenLäuft;
+            || OrdnerEinlesenLäuft
+            || OriginalBildLädt;
 
         /// <summary>
         /// True, solange ein abgelegter Ordner eingelesen wird (<c>OnFileDrop</c>).
@@ -228,6 +251,11 @@ namespace TestImage
                 return CommandExecuteAlleBilderInsKeinFavVerschiebenCancelCommand;
             }
 
+            if (CommandExecuteDoppelteAblegenCommand.IsRunning)
+            {
+                return CommandExecuteDoppelteAblegenCancelCommand;
+            }
+
             return null;
         }
 
@@ -243,7 +271,14 @@ namespace TestImage
             OnPropertyChanged(nameof(AufgabeUnbestimmt));
             OnPropertyChanged(nameof(AufgabeText));
             OnPropertyChanged(nameof(AufgabeAbbrechbar));
+            MeldeTaskleisteGeaendert();
             CommandExecuteAufgabeAbbrechenCommand.NotifyCanExecuteChanged();
+        }
+
+        private void MeldeTaskleisteGeaendert()
+        {
+            OnPropertyChanged(nameof(TaskleisteLäuft));
+            OnPropertyChanged(nameof(TaskleisteFortschritt));
         }
 
         partial void OnPrüfungLäuftChanged(bool value) => MeldeAufgabeGeaendert();
@@ -257,5 +292,9 @@ namespace TestImage
             MeldeAufgabeGeaendert();
         }
         partial void OnWasserzeichenStatusChanged(string value) => MeldeAufgabeGeaendert();
+        partial void OnIsDublettenAufgabeLäuftChanged(bool value) => MeldeTaskleisteGeaendert();
+        partial void OnDublettenFortschrittChanged(int value) => MeldeTaskleisteGeaendert();
+        partial void OnDublettenFortschrittMaxChanged(int value) => MeldeTaskleisteGeaendert();
+        partial void OnDublettenFortschrittUnbestimmtChanged(bool value) => MeldeTaskleisteGeaendert();
     }
 }

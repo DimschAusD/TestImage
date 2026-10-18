@@ -21,6 +21,29 @@ namespace TestImage
     /// </summary>
     public static class FileDragDropHelper
     {
+        /// <summary>
+        /// Kennzeichen eines Zugs, der aus der eigenen Miniaturleiste kommt.
+        ///
+        /// Herausgezogen wird ein Bild, um es in einer anderen Anwendung abzulegen. Landet
+        /// es dabei versehentlich auf der eigenen Bildfläche, liefe sonst dasselbe wie bei
+        /// einem Abwurf aus dem Explorer: Der Ordner würde neu eingelesen. Am Kennzeichen
+        /// erkennen die eigenen Ablageflächen den Zug und lehnen ihn ab.
+        /// </summary>
+        internal const string EigenerZugFormat = "TestImage.MiniaturZug";
+
+        /// <summary>True, wenn der Zug aus der eigenen Miniaturleiste stammt.</summary>
+        internal static bool IstEigenerZug(DragEventArgs e)
+        {
+            try
+            {
+                return e.Data.GetDataPresent(EigenerZugFormat);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static bool GetIsFileDragDropEnabled(DependencyObject obj)
         {
             return (bool)obj?.GetValue(IsFileDragDropEnabledProperty);
@@ -54,11 +77,30 @@ namespace TestImage
             // FrameworkElement, nicht Control: An einem Image oder Grid hängte sich der
             // Handler sonst wortlos nicht an — die Ablage war dort tot, ohne Hinweis.
             var element = d as FrameworkElement;
-            if (element != null) element.Drop += OnDrop;
+            if (element != null)
+            {
+                element.Drop += OnDrop;
+                element.DragOver += BeimEigenenZugAblehnen;
+            }
+        }
+
+        /// <summary>Zeigt beim eigenen Zug das Verbotszeichen statt des Kopier-Zeigers.</summary>
+        private static void BeimEigenenZugAblehnen(object sender, DragEventArgs e)
+        {
+            if (IstEigenerZug(e))
+            {
+                e.Effects = DragDropEffects.None;
+                e.Handled = true;
+            }
         }
 
         private static void OnDrop(object _sender, DragEventArgs _dragEventArgs)
         {
+            if (IstEigenerZug(_dragEventArgs))
+            {
+                return;
+            }
+
             var dataContext = ((FrameworkElement)_sender).DataContext;
             if (!(dataContext is IFileDragDropTarget filesDropped))
             {

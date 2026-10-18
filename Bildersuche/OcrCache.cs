@@ -196,7 +196,7 @@ namespace TestImage.Bildersuche
         /// und Prüfen nicht auseinanderlaufen können. Ändert eine neue Plugin-Fassung
         /// den gelesenen Text, hier hochzählen — dann wird mit Kreuzchen neu gelesen.
         /// </summary>
-        internal const int SchraegStufeVoll = 4;
+        internal const int SchraegStufeVoll = 6;
 
         /// <summary>Nimmt einen erkannten Text auf. Ein vorhandener Eintrag wird ersetzt.</summary>
         /// <param name="schraegStufe">

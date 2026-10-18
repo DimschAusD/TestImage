@@ -68,6 +68,15 @@ namespace TestImage.Bildersuche
             /// alles, was unterhalb des Dubletten-Ordners liegt, und ohne Doppelungen.
             /// </summary>
             internal int ReferenzDateien { get; set; }
+
+            /// <summary>
+            /// Die Dateien hinter <see cref="KandidatenDateien"/> — für die Übersicht, die
+            /// auch zeigt, was hier ohne Gegenstück liegt. Gesammelt wurden sie ohnehin.
+            /// </summary>
+            internal IReadOnlyList<string> AlleKandidaten { get; set; } = Array.Empty<string>();
+
+            /// <summary>Die Dateien hinter <see cref="ReferenzDateien"/> — für die Lücken der Übersicht.</summary>
+            internal IReadOnlyList<string> AlleReferenzen { get; set; } = Array.Empty<string>();
         }
 
         private static readonly string[] Bildendungen =
@@ -159,6 +168,10 @@ namespace TestImage.Bildersuche
 
         /// <summary>Kleinster Abstand zwischen zwei Fortschrittsmeldungen.</summary>
         private const int MeldeAbstandMs = 120;
+
+        /// <summary>Über so viele Millisekunden wird die laufend angezeigte Leserate
+        /// gemittelt — lang genug gegen das Zittern, kurz genug für einen Einbruch.</summary>
+        private const int RateFensterMs = 3000;
 
         /// <summary>Anteil einer Datei am Gesamtfortschritt (Bytes, mindestens der Sockel).</summary>
         private static long Gewicht(long groesse) => Math.Max(groesse, MindestGewicht);
@@ -255,6 +268,10 @@ namespace TestImage.Bildersuche
         /// letzte Fortschrittsmeldung vom Aufrufer sofort durch seinen eigenen
         /// Ergebnistext ersetzt wird und dort sonst verloren ginge.
         /// </param>
+        /// <param name="leserate">
+        /// Die laufende Leserate in MB/s als Zahl, für den Verlauf in der Ansicht —
+        /// dieselbe, die auch in der Fortschrittszeile steht.
+        /// </param>
         internal static async Task<List<ByteDublettenTreffer>> FindeByteDublettenAsync(
             string dublettenOrdner,
             IReadOnlyList<string> referenzOrdner,
@@ -265,7 +282,8 @@ namespace TestImage.Bildersuche
             IProgress<(long Erledigt, long Gesamt, string Text)>? fortschritt,
             CancellationToken token,
             List<string>? nichtLesbarAusgabe = null,
-            Leseprotokoll? protokoll = null)
+            Leseprotokoll? protokoll = null,
+            IProgress<double>? leserate = null)
         {
             var treffer = new List<ByteDublettenTreffer>();
 
@@ -318,7 +336,10 @@ namespace TestImage.Bildersuche
             // Vor allen Abkürzungen festhalten: Der Aufrufer braucht die Menge beider
             // Seiten auch dann, wenn der Lauf gleich hier endet.
             if (protokoll is not null)
+            {
                 protokoll.ReferenzDateien = referenzDateien.Count;
+                protokoll.AlleReferenzen = referenzDateien;
+            }
 
             if (referenzDateien.Count == 0)
             {
@@ -334,7 +355,10 @@ namespace TestImage.Bildersuche
                 .ToList();
 
             if (protokoll is not null)
+            {
                 protokoll.KandidatenDateien = kandidatenDateien.Count;
+                protokoll.AlleKandidaten = kandidatenDateien;
+            }
 
             if (kandidatenDateien.Count == 0)
             {
@@ -490,6 +514,13 @@ namespace TestImage.Bildersuche
             var meldeUhr = Stopwatch.StartNew();
             long letzteMeldungMs = -MeldeAbstandMs;
 
+            // Leserate der letzten Sekunden, laufend in der Zeile. Gemessen an den
+            // wirklich geholten Bytes, nicht an der Dubletten-Menge: Nur die ist mit der
+            // Rate eines Kopierprogramms vergleichbar, und nur sie steht nicht still,
+            // solange erst der Referenzbestand gelesen wird. Ein gleitendes Fenster statt
+            // des Mittels seit dem Start, damit ein Einbruch der Leitung sichtbar wird.
+            var rateFenster = new Queue<(long Ms, long Bytes)>();
+
             // Bucht gelesene Bytes und meldet den Stand — höchstens alle MeldeAbstandMs,
             // sonst überschütten die parallelen Leser die Oberfläche mit Meldungen.
             //
@@ -524,12 +555,41 @@ namespace TestImage.Bildersuche
                     : basisLaufend > 0 ? " (Referenzbestand wird gelesen)"
                     : string.Empty;
 
+                string rate;
+                lock (rateFenster)
+                {
+                    long geholt = Interlocked.Read(ref echtGelesen);
+                    rateFenster.Enqueue((jetzt, geholt));
+                    while (jetzt - rateFenster.Peek().Ms > RateFensterMs)
+                        rateFenster.Dequeue();
+
+                    // Unter einer Sekunde Messzeit ist die Rate reines Rauschen.
+                    var (fensterMs, fensterBytes) = rateFenster.Peek();
+                    if (jetzt - fensterMs >= 1000)
+                    {
+                        double mbProSekunde = (geholt - fensterBytes) / 1024.0 / 1024.0 / ((jetzt - fensterMs) / 1000.0);
+                        rate = $" – liest {mbProSekunde:0} MB/s";
+                        leserate?.Report(mbProSekunde);
+                    }
+                    else
+                    {
+                        rate = string.Empty;
+                    }
+                }
+
                 fortschritt?.Report((Math.Min(fertig, ziel), ziel,
                     $"Wird geprüft … {stueck} von {dateienGesamt} Dateien"
                     + zusatz
                     + $" – {GroesseText(Math.Min(ordner, dublettenGesamt))}"
-                    + $" von {GroesseText(dublettenGesamt)}"));
+                    + $" von {GroesseText(dublettenGesamt)}"
+                    + rate));
             };
+
+            // Hängt die Leitung, meldet kein Leser mehr — Zeile und Verlauf blieben auf
+            // der letzten Rate stehen, statt auf null zu fallen. Der Takt stösst die
+            // Meldung deshalb auch ohne neue Bytes an. Aus, bevor die Schlussmeldung
+            // kommt, sonst überschriebe ein später Schlag sie mit „Wird geprüft".
+            using var takt = new Taktgeber(() => melde(0, 0, 0), 1000);
 
             var basisHashes = new ConcurrentDictionary<string, List<string>>(StringComparer.Ordinal);
 
@@ -679,6 +739,8 @@ namespace TestImage.Bildersuche
             string zusatz = uebergangen == 0
                 ? string.Empty
                 : $" {uebergangen} Datei(en) waren gesperrt und konnten nicht geprüft werden – Suche später wiederholen.";
+
+            takt.Dispose();
 
             long ziel = Interlocked.Read(ref gesamt);
 
@@ -1285,6 +1347,42 @@ namespace TestImage.Bildersuche
             return (zeile, auskunft);
         }
 
+        /// <summary>
+        /// Ruft eine Aktion in festem Abstand auf, bis er entsorgt wird. Nach
+        /// <see cref="Dispose"/> kommt garantiert kein Schlag mehr — ein laufender wird
+        /// abgewartet. Ein blosses Timer.Dispose sichert das nicht zu.
+        /// </summary>
+        private sealed class Taktgeber : IDisposable
+        {
+            private readonly object _sperre = new();
+            private readonly Action _schlag;
+            private readonly Timer _uhr;
+            private bool _aus;
+
+            public Taktgeber(Action schlag, int abstandMs)
+            {
+                _schlag = schlag;
+                _uhr = new Timer(_ => Schlagen(), null, abstandMs, abstandMs);
+            }
+
+            private void Schlagen()
+            {
+                lock (_sperre)
+                {
+                    if (!_aus)
+                        _schlag();
+                }
+            }
+
+            public void Dispose()
+            {
+                lock (_sperre)
+                    _aus = true;
+
+                _uhr.Dispose();
+            }
+        }
+
         /// <summary>Dauer als m:ss, bei kurzen Läufen in Sekunden.</summary>
         private static string Zeitspanne(TimeSpan dauer)
             => dauer.TotalMinutes >= 1
@@ -1454,20 +1552,22 @@ namespace TestImage.Bildersuche
         /// Prüft zur Sicherheit noch einmal selbst, ob er wirklich leer ist — zwischen
         /// Anzeige und Klick kann sich der Inhalt geändert haben.
         /// </summary>
-        internal static bool OrdnerInDenPapierkorb(string ordner)
+        /// <param name="endgültigErlaubt">Bedeutung wie bei <see cref="Papierkorb.Wegräumen"/>.</param>
+        /// <exception cref="PapierkorbVerweigertException">
+        /// Windows hätte endgültig gelöscht; der Ordner liegt noch da. Wird nicht zu
+        /// false geschluckt, damit die Meldung den wahren Grund nennen kann.
+        /// </exception>
+        internal static bool OrdnerInDenPapierkorb(string ordner, bool endgültigErlaubt)
         {
             if (!IstOrdnerLeer(ordner))
                 return false;
 
             try
             {
-                Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(
-                    ordner,
-                    Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
-                    Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                Papierkorb.Wegräumen(ordner, endgültigErlaubt);
                 return true;
             }
-            catch
+            catch (Exception ex) when (ex is not PapierkorbVerweigertException)
             {
                 return false;
             }
@@ -1491,11 +1591,18 @@ namespace TestImage.Bildersuche
         /// Platten sind oft exFAT formatiert, USB-Stöcke FAT32 — dort ist gelöscht
         /// gelöscht.
         ///
+        /// <b>Verknüpfungen aufs Netz.</b> Ein lokaler Ordner kann als Symlink oder
+        /// Junction auf eine Freigabe zeigen; dann wird dem Ziel gefolgt.
+        ///
         /// NICHT erkannt wird die dritte Möglichkeit: Der Nutzer kann den Papierkorb je
         /// Laufwerk abschalten („Dateien sofort löschen"). Das stünde in der Registrierung
-        /// unter BitBucket und wird hier nicht geprüft.
+        /// unter BitBucket und wird hier nicht geprüft. Diesen Fall fängt erst
+        /// <see cref="Papierkorb.Wegräumen"/> ab: Die Datei bleibt dann liegen, statt still
+        /// endgültig gelöscht zu werden — ebenso eine, die grösser ist als der Papierkorb.
         /// </summary>
-        internal static string PapierkorbWarnung(string pfad)
+        internal static string PapierkorbWarnung(string pfad) => PapierkorbWarnung(pfad, 0);
+
+        private static string PapierkorbWarnung(string pfad, int tiefe)
         {
             try
             {
@@ -1504,12 +1611,21 @@ namespace TestImage.Bildersuche
                     return string.Empty;
                 }
 
-                string voll = Path.GetFullPath(pfad);
+                string voll = OhneLangpfadPräfix(Path.GetFullPath(pfad));
 
                 // UNC-Pfad (\\rechner\freigabe): DriveInfo kann damit nichts anfangen.
                 if (voll.StartsWith(@"\\", StringComparison.Ordinal))
                 {
                     return Warntext("Netzlaufwerke führen keinen Papierkorb.");
+                }
+
+                // Ein Ordner auf der lokalen Platte kann eine Verknüpfung auf das NAS sein
+                // (Symlink oder Junction). Dann sagt der Laufwerksbuchstabe „NTFS, lokal",
+                // gelöscht wird aber auf dem NAS — ohne Papierkorb. Gefolgt wird dem Ziel;
+                // die Tiefe fängt Verknüpfungen ab, die im Kreis zeigen.
+                if (tiefe < 8 && VerknüpfungsZiel(voll) is string ziel)
+                {
+                    return PapierkorbWarnung(ziel, tiefe + 1);
                 }
 
                 string? wurzel = Path.GetPathRoot(voll);
@@ -1545,28 +1661,99 @@ namespace TestImage.Bildersuche
             }
         }
 
+        /// <summary>
+        /// Folgt der ersten Verknüpfung auf dem Weg zu <paramref name="voll"/> und liefert
+        /// den Pfad, auf den sie tatsächlich zeigt — oder null, wenn keine dabei ist.
+        /// </summary>
+        private static string? VerknüpfungsZiel(string voll)
+        {
+            string? wurzel = Path.GetPathRoot(voll);
+            var stufen = new List<string>();
+
+            for (string? d = File.Exists(voll) ? Path.GetDirectoryName(voll) : voll;
+                 !string.IsNullOrEmpty(d) && !string.Equals(d, wurzel, StringComparison.OrdinalIgnoreCase);
+                 d = Path.GetDirectoryName(d))
+            {
+                stufen.Add(d);
+            }
+
+            // Von oben nach unten: Die oberste Verknüpfung bestimmt, wo alles darunter liegt.
+            for (int i = stufen.Count - 1; i >= 0; i--)
+            {
+                if (new DirectoryInfo(stufen[i]).LinkTarget is not string ziel)
+                {
+                    continue;
+                }
+
+                ziel = OhneLangpfadPräfix(ziel);
+
+                // Relative Ziele (bei Symlinks erlaubt) beziehen sich auf den Elternordner.
+                if (!Path.IsPathRooted(ziel))
+                {
+                    ziel = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(stufen[i]) ?? string.Empty, ziel));
+                }
+
+                return ziel + voll.Substring(stufen[i].Length);
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Nimmt die Kernel-Schreibweisen ab: <c>\\?\C:\…</c> und <c>\??\C:\…</c> sind
+        /// lokale Pfade, <c>\\?\UNC\…</c> und <c>\??\UNC\…</c> Freigaben im Netz.
+        /// Junctions liefern ihr Ziel in dieser Form.
+        /// </summary>
+        private static string OhneLangpfadPräfix(string pfad)
+        {
+            foreach (string präfix in new[] { @"\\?\", @"\??\" })
+            {
+                if (!pfad.StartsWith(präfix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string rest = pfad.Substring(präfix.Length);
+                return rest.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)
+                    ? @"\\" + rest.Substring(4)
+                    : rest;
+            }
+
+            return pfad;
+        }
+
+        /// <summary>
+        /// Absatz für die Rückfrage, wenn es keinen Papierkorb gibt. Die Rückfrage selbst
+        /// fragt dann nach endgültigem Löschen und lässt die Anleitung zum Zurückholen weg —
+        /// vorher stand die Warnung unter „Nichts wird endgültig gelöscht" und widersprach
+        /// dem Satz direkt darüber.
+        /// </summary>
         private static string Warntext(string grund) =>
-            "\n\nACHTUNG — hier gilt das mit dem Papierkorb möglicherweise nicht:\n"
+            "\n\nACHTUNG — hier gibt es keinen Papierkorb:\n"
             + grund + "\n"
-            + "Die Dateien wären dann sofort und endgültig gelöscht.";
+            + "Gelöscht ist sofort und endgültig gelöscht, es gibt keinen Weg zurück.";
 
         /// <summary>
         /// Verschiebt eine Datei in den Papierkorb (bewusst kein endgültiges Löschen).
         /// Bei kurzzeitiger Sperre wird wiederholt, statt sofort aufzugeben.
         /// </summary>
-        internal static void InDenPapierkorb(string datei)
+        /// <param name="endgültigErlaubt">Bedeutung wie bei <see cref="Papierkorb.Wegräumen"/>.</param>
+        /// <exception cref="PapierkorbVerweigertException">
+        /// Windows hätte endgültig gelöscht; die Datei liegt noch da.
+        /// </exception>
+        internal static void InDenPapierkorb(string datei, bool endgültigErlaubt)
         {
             for (int versuch = 1; ; versuch++)
             {
                 try
                 {
-                    Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
-                        datei,
-                        Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
-                        Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                    Papierkorb.Wegräumen(datei, endgültigErlaubt);
                     return;
                 }
-                catch (IOException) when (versuch < LeseVersuche)
+
+                // Eine Verweigerung ist keine Sperre — ein zweiter Versuch käme zum
+                // selben Ergebnis.
+                catch (IOException ex) when (ex is not PapierkorbVerweigertException && versuch < LeseVersuche)
                 {
                     Thread.Sleep(LesePauseMs);
                 }

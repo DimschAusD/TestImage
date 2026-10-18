@@ -60,12 +60,16 @@ DLLs stehen in der `.gitignore`.
 | Datei | Was drin ist |
 |---|---|
 | `Ocr.Vertrag.dll` (+ `.xml`) | nur Schnittstellen, Datentypen und der Lader |
-| `Plugins\Ocr.Core.dll` | das Verfahren selbst |
+| `Plugins\Ocr.Nativ.dll` | das Verfahren selbst, als Maschinencode (ab 0.0.15) |
+
+Bis Fassung 0.0.13 hiess das Verfahren `Ocr.Core.dll` (verwaltetes .NET). Vertrag
+und Verfahren immer **zusammen** tauschen — ein älterer Vertrag lehnt ein neueres
+Verfahren ab. In `lib\Plugins\` liegt immer nur **eine** der beiden Fassungen.
 
 ## Einlegen
 
 1. Beide Dateien wie in der Tabelle hierher legen — `Ocr.Vertrag.dll` und
-   `Ocr.Vertrag.xml` direkt in `lib\`, `Ocr.Core.dll` in `lib\Plugins\`.
+   `Ocr.Vertrag.xml` direkt in `lib\`, `Ocr.Nativ.dll` in `lib\Plugins\`.
 2. Neu bauen. `TestImage.csproj` prüft mit `Exists()`, ob der Vertrag da ist,
    verweist ihn dann und setzt `OCR_PLUGIN`; das Verfahren wird nur nach
    `<Ausgabeordner>\Plugins` kopiert und zur Laufzeit geladen.

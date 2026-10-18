@@ -141,8 +141,8 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <sys:String x:Key="ErklärungBildEingepasst">Mausrad vergrössert an der Stelle unter der Maus. ← und → blättern, ↓ sortiert aus, Shift + ↓ legt das Bild nach „Besonders", ↑ holt es zurück oder macht die letzte Verschiebung rückgängig. F1 zeigt alle Tasten. Links und rechts am Rand liegen die Blätterzonen, am unteren Rand erscheint die Miniaturleiste.</sys:String>
-        <sys:String x:Key="ErklärungBildVergrössert">Ziehen mit gedrückter linker Maustaste verschiebt den Ausschnitt, Doppelklick passt das Bild wieder ein, Mausrad ändert die Stufe. Solange das Bild vergrössert ist, sind Blätterzonen und Miniaturleiste aus.</sys:String>
+        <sys:String x:Key="ErklärungBildEingepasst">Mausrad vergrössert an der Stelle unter der Maus, 1 springt dort auf Originalgrösse. ← und → blättern, ↓ sortiert aus, Shift + ↓ legt das Bild nach „Besonders", ↑ holt es zurück oder macht die letzte Verschiebung rückgängig. F1 zeigt alle Tasten. Links und rechts am Rand liegen die Blätterzonen, am unteren Rand erscheint die Miniaturleiste.</sys:String>
+        <sys:String x:Key="ErklärungBildVergrössert">Ziehen mit gedrückter linker Maustaste verschiebt den Ausschnitt, Doppelklick passt das Bild wieder ein, 1 springt auf Originalgrösse und bei 100 % zurück, Mausrad ändert die Stufe. Solange das Bild vergrössert ist, sind Blätterzonen und Miniaturleiste aus.</sys:String>
     </UserControl.Resources>
 
     <!--
@@ -209,7 +209,7 @@
             x:Name="imgVollbild"
             RenderOptions.BitmapScalingMode="HighQuality"
             RenderTransformOrigin="0.5,0.5"
-            Source="{Binding DisplayImage, NotifyOnTargetUpdated=True}"
+            Source="{Binding VollbildBild, NotifyOnTargetUpdated=True}"
             d:Source="/Images/HeavyO.jpg"
             Stretch="Uniform"
             TargetUpdated="Vollbild_BildGewechselt">
@@ -821,9 +821,14 @@
         <!--
             Zoomstufe, oben links. Erscheint nur bei vergrössertem Bild und nennt
             zugleich den Rückweg – sonst wüsste man nicht, wie man wieder herauskommt.
+            Die Zahl ist der Massstab gegen die Bilddatei (siehe ZoomZustandAnwenden).
+
+            d:Visibility zeigt die Anzeige im Entwurf; zur Laufzeit blendet sie erst das
+            Vergrössern ein.
         -->
         <Border
             x:Name="BRD_ZoomAnzeige"
+            d:Visibility="Visible"
             Margin="16,12,0,0"
             Padding="10,5"
             HorizontalAlignment="Left"
@@ -851,7 +856,7 @@
                     FontFamily="Segoe UI"
                     FontSize="11"
                     Foreground="#FFCCCCCC"
-                    Text="Ziehen verschiebt · Doppelklick zurück" />
+                    Text="Ziehen verschiebt · Doppelklick zurück · 1 = 100 %" />
             </StackPanel>
         </Border>
 
@@ -918,8 +923,10 @@
         </Border>
 
         <!--
-            Warte-Indikator: ein Ring, der sich in der Bildmitte dreht, solange etwas
-            lädt oder rechnet.
+            Warte-Indikator: drei Punkte in der Bildmitte, die nacheinander aufleuchten,
+            solange etwas lädt oder rechnet. Bis 16.10.2026 war es ein drehender Ring,
+            bis 18.10.2026 eine Schlange aus sieben Punkten; wo unten noch „Ring" und
+            „Drehung" steht, sind die Punkte gemeint.
 
             <b>Warum mittig.</b> Diese Ansicht hat keine Kopfleiste — weder den
             Fortschrittsstreifen noch PGB_BildLadenStufen der Normalansicht. Wer blättert,
@@ -942,13 +949,13 @@
 
             <b>Warum ein Control mit Vorlage</b> und kein Border mit Style: Ein Storyboard
             in einem Style-Trigger darf kein Storyboard.TargetName nennen, und ohne das
-            käme man an den RotateTransform im Inneren nicht heran.
+            käme man an die TranslateTransforms im Inneren nicht heran.
 
             <b>Im Entwurf sichtbar.</b> Der Ruhewert der Deckkraft ist null, und im
             Entwurfsfenster läuft weder der Auslöser noch die Animation — der Ring wäre
             dort also nie zu sehen und liesse sich nicht einordnen. d:Opacity zeigt ihn
             im Entwurf und wird beim Übersetzen entfernt; zur Laufzeit gilt weiter die
-            null. Gedreht wird im Entwurf nicht, der Ring steht still.
+            null. Im Entwurf stehen die drei Punkte still und blass.
         -->
         <Control
             x:Name="CTL_WarteIndikator"
@@ -961,32 +968,197 @@
                 <ControlTemplate TargetType="{x:Type Control}">
                     <Border
                         x:Name="BRD_WarteFläche"
-                        Width="46"
-                        Height="46"
+                        Width="62"
+                        Height="30"
                         Background="#99000000"
                         BorderBrush="#33FFFFFF"
                         BorderThickness="1"
-                        CornerRadius="23"
+                        CornerRadius="15"
                         Opacity="0"
                         Visibility="Collapsed"
                         d:Opacity="1"
                         d:Visibility="Visible">
-                        <Path
-                            x:Name="PTH_WarteRing"
-                            Width="26"
-                            Height="26"
+
+                        <!--
+                            Der frühere drehende Ring, abgelöst durch die Schlange darunter.
+                            Er eierte leicht: RenderTransformOrigin bezieht sich auf die
+                            gerundete Elementgrösse, und bei 125 % Skalierung liegt deren
+                            Mitte neben der Kreismitte (13,13). Soll er zurück, den
+                            Drehpunkt mit CenterX="13" CenterY="13" am RotateTransform
+                            festlegen und die Drehung im Storyboard wieder aufnehmen.
+
+                            <Path
+                                x:Name="PTH_WarteRing"
+                                Width="26"
+                                Height="26"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Data="M 13,2 A 11,11 0 1 1 2,13"
+                                RenderTransformOrigin="0.5,0.5"
+                                Stroke="#FFFFC46B"
+                                StrokeEndLineCap="Round"
+                                StrokeStartLineCap="Round"
+                                StrokeThickness="2.5">
+                                <Path.RenderTransform>
+                                    <RotateTransform x:Name="RTF_WarteRing" />
+                                </Path.RenderTransform>
+                            </Path>
+                        -->
+
+                        <!--
+                            Die frühere Schlange, abgelöst am 18.10.2026 durch die drei Punkte
+                            darunter: sieben Punkte, Kopf rechts. Jeder schwingt auf und
+                            ab, jeder 0,11 s nach seinem Vordermann — so läuft eine Welle vom
+                            Kopf zum Schwanz. Zum Schwanz hin werden die Punkte kleiner und
+                            blasser.
+
+                            Ruhewert Y = -5 ist zugleich der Startwert der Animation: Wer
+                            noch auf seinen Einsatz wartet, steht schon dort, wo er losläuft,
+                            und springt nicht.
+
+                        <Canvas
+                            x:Name="CNV_Schlange"
+                            Width="46"
+                            Height="22"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center">
+                            <Ellipse
+                                x:Name="ELL_Schlange0"
+                                Canvas.Left="36.5"
+                                Canvas.Top="7.5"
+                                Width="7"
+                                Height="7"
+                                Fill="#FFFFC46B">
+                                <Ellipse.RenderTransform>
+                                    <TranslateTransform x:Name="TTF_Schlange0" Y="-5" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <Ellipse
+                                x:Name="ELL_Schlange1"
+                                Canvas.Left="31"
+                                Canvas.Top="8"
+                                Width="6"
+                                Height="6"
+                                Fill="#FFFFC46B"
+                                Opacity="0.88">
+                                <Ellipse.RenderTransform>
+                                    <TranslateTransform x:Name="TTF_Schlange1" Y="-5" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <Ellipse
+                                x:Name="ELL_Schlange2"
+                                Canvas.Left="25.25"
+                                Canvas.Top="8.25"
+                                Width="5.5"
+                                Height="5.5"
+                                Fill="#FFFFC46B"
+                                Opacity="0.76">
+                                <Ellipse.RenderTransform>
+                                    <TranslateTransform x:Name="TTF_Schlange2" Y="-5" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <Ellipse
+                                x:Name="ELL_Schlange3"
+                                Canvas.Left="19.5"
+                                Canvas.Top="8.5"
+                                Width="5"
+                                Height="5"
+                                Fill="#FFFFC46B"
+                                Opacity="0.64">
+                                <Ellipse.RenderTransform>
+                                    <TranslateTransform x:Name="TTF_Schlange3" Y="-5" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <Ellipse
+                                x:Name="ELL_Schlange4"
+                                Canvas.Left="13.75"
+                                Canvas.Top="8.75"
+                                Width="4.5"
+                                Height="4.5"
+                                Fill="#FFFFC46B"
+                                Opacity="0.52">
+                                <Ellipse.RenderTransform>
+                                    <TranslateTransform x:Name="TTF_Schlange4" Y="-5" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <Ellipse
+                                x:Name="ELL_Schlange5"
+                                Canvas.Left="8"
+                                Canvas.Top="9"
+                                Width="4"
+                                Height="4"
+                                Fill="#FFFFC46B"
+                                Opacity="0.4">
+                                <Ellipse.RenderTransform>
+                                    <TranslateTransform x:Name="TTF_Schlange5" Y="-5" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <Ellipse
+                                x:Name="ELL_Schlange6"
+                                Canvas.Left="2.25"
+                                Canvas.Top="9.25"
+                                Width="3.5"
+                                Height="3.5"
+                                Fill="#FFFFC46B"
+                                Opacity="0.3">
+                                <Ellipse.RenderTransform>
+                                    <TranslateTransform x:Name="TTF_Schlange6" Y="-5" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                        </Canvas>
+                        -->
+
+                        <!--
+                            Drei Punkte, die nacheinander aufleuchten — das bekannte Zeichen
+                            für „es kommt gleich". Eine Runde dauert 1,2 s: Jeder Punkt wird
+                            in 0,3 s hell und gross und in 0,3 s wieder blass, der nächste
+                            folgt 0,2 s später, danach ruhen alle bis zur nächsten Runde.
+
+                            Die Ruhewerte (Deckkraft 0,3, Grösse 0,75) sind zugleich Start-
+                            und Endwert jeder Runde: Wer auf seinen Einsatz wartet, steht
+                            schon richtig und springt nicht. Den Skalier-Mittelpunkt legen
+                            CenterX/CenterY fest, nicht RenderTransformOrigin — aus demselben
+                            Grund, aus dem der Ring eierte.
+                        -->
+                        <StackPanel
+                            x:Name="STP_WartePunkte"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
-                            Data="M 13,2 A 11,11 0 1 1 2,13"
-                            RenderTransformOrigin="0.5,0.5"
-                            Stroke="#FFFFC46B"
-                            StrokeEndLineCap="Round"
-                            StrokeStartLineCap="Round"
-                            StrokeThickness="2.5">
-                            <Path.RenderTransform>
-                                <RotateTransform x:Name="RTF_WarteRing" />
-                            </Path.RenderTransform>
-                        </Path>
+                            Orientation="Horizontal">
+                            <Ellipse
+                                x:Name="ELL_WartePunkt0"
+                                Width="8"
+                                Height="8"
+                                Margin="3,0"
+                                Fill="#FFFFC46B"
+                                Opacity="0.3">
+                                <Ellipse.RenderTransform>
+                                    <ScaleTransform x:Name="STF_WartePunkt0" CenterX="4" CenterY="4" ScaleX="0.75" ScaleY="0.75" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <Ellipse
+                                x:Name="ELL_WartePunkt1"
+                                Width="8"
+                                Height="8"
+                                Margin="3,0"
+                                Fill="#FFFFC46B"
+                                Opacity="0.3">
+                                <Ellipse.RenderTransform>
+                                    <ScaleTransform x:Name="STF_WartePunkt1" CenterX="4" CenterY="4" ScaleX="0.75" ScaleY="0.75" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <Ellipse
+                                x:Name="ELL_WartePunkt2"
+                                Width="8"
+                                Height="8"
+                                Margin="3,0"
+                                Fill="#FFFFC46B"
+                                Opacity="0.3">
+                                <Ellipse.RenderTransform>
+                                    <ScaleTransform x:Name="STF_WartePunkt2" CenterX="4" CenterY="4" ScaleX="0.75" ScaleY="0.75" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                        </StackPanel>
                     </Border>
                     <ControlTemplate.Triggers>
                         <DataTrigger Binding="{Binding WartenLäuft}" Value="True">
@@ -1017,13 +1189,84 @@
                                             Storyboard.TargetProperty="Opacity"
                                             To="1"
                                             Duration="0:0:0.15" />
-                                        <DoubleAnimation
-                                            RepeatBehavior="Forever"
-                                            Storyboard.TargetName="RTF_WarteRing"
-                                            Storyboard.TargetProperty="Angle"
-                                            From="0"
-                                            To="360"
-                                            Duration="0:0:0.9" />
+
+                                        <!--
+                                            Schlange (abgelöst): eine Schwingung 0,9 s, Versatz je Punkt 0,11 s
+
+                                        <DoubleAnimation AutoReverse="True" BeginTime="0:0:0" RepeatBehavior="Forever" Storyboard.TargetName="TTF_Schlange0" Storyboard.TargetProperty="Y" From="-5" To="5" Duration="0:0:0.45">
+                                            <DoubleAnimation.EasingFunction>
+                                                <SineEase EasingMode="EaseInOut" />
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                        <DoubleAnimation AutoReverse="True" BeginTime="0:0:0.11" RepeatBehavior="Forever" Storyboard.TargetName="TTF_Schlange1" Storyboard.TargetProperty="Y" From="-5" To="5" Duration="0:0:0.45">
+                                            <DoubleAnimation.EasingFunction>
+                                                <SineEase EasingMode="EaseInOut" />
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                        <DoubleAnimation AutoReverse="True" BeginTime="0:0:0.22" RepeatBehavior="Forever" Storyboard.TargetName="TTF_Schlange2" Storyboard.TargetProperty="Y" From="-5" To="5" Duration="0:0:0.45">
+                                            <DoubleAnimation.EasingFunction>
+                                                <SineEase EasingMode="EaseInOut" />
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                        <DoubleAnimation AutoReverse="True" BeginTime="0:0:0.33" RepeatBehavior="Forever" Storyboard.TargetName="TTF_Schlange3" Storyboard.TargetProperty="Y" From="-5" To="5" Duration="0:0:0.45">
+                                            <DoubleAnimation.EasingFunction>
+                                                <SineEase EasingMode="EaseInOut" />
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                        <DoubleAnimation AutoReverse="True" BeginTime="0:0:0.44" RepeatBehavior="Forever" Storyboard.TargetName="TTF_Schlange4" Storyboard.TargetProperty="Y" From="-5" To="5" Duration="0:0:0.45">
+                                            <DoubleAnimation.EasingFunction>
+                                                <SineEase EasingMode="EaseInOut" />
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                        <DoubleAnimation AutoReverse="True" BeginTime="0:0:0.55" RepeatBehavior="Forever" Storyboard.TargetName="TTF_Schlange5" Storyboard.TargetProperty="Y" From="-5" To="5" Duration="0:0:0.45">
+                                            <DoubleAnimation.EasingFunction>
+                                                <SineEase EasingMode="EaseInOut" />
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                        <DoubleAnimation AutoReverse="True" BeginTime="0:0:0.66" RepeatBehavior="Forever" Storyboard.TargetName="TTF_Schlange6" Storyboard.TargetProperty="Y" From="-5" To="5" Duration="0:0:0.45">
+                                            <DoubleAnimation.EasingFunction>
+                                                <SineEase EasingMode="EaseInOut" />
+                                            </DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                        -->
+
+                                        <!--  Drei Punkte: Runde 1,2 s, Versatz je Punkt 0,2 s  -->
+                                        <DoubleAnimationUsingKeyFrames BeginTime="0:0:0" RepeatBehavior="Forever" Storyboard.TargetName="ELL_WartePunkt0" Storyboard.TargetProperty="Opacity" Duration="0:0:1.2">
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.3" />
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames BeginTime="0:0:0" RepeatBehavior="Forever" Storyboard.TargetName="STF_WartePunkt0" Storyboard.TargetProperty="ScaleX" Duration="0:0:1.2">
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.75" />
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames BeginTime="0:0:0" RepeatBehavior="Forever" Storyboard.TargetName="STF_WartePunkt0" Storyboard.TargetProperty="ScaleY" Duration="0:0:1.2">
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.75" />
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames BeginTime="0:0:0.2" RepeatBehavior="Forever" Storyboard.TargetName="ELL_WartePunkt1" Storyboard.TargetProperty="Opacity" Duration="0:0:1.2">
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.3" />
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames BeginTime="0:0:0.2" RepeatBehavior="Forever" Storyboard.TargetName="STF_WartePunkt1" Storyboard.TargetProperty="ScaleX" Duration="0:0:1.2">
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.75" />
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames BeginTime="0:0:0.2" RepeatBehavior="Forever" Storyboard.TargetName="STF_WartePunkt1" Storyboard.TargetProperty="ScaleY" Duration="0:0:1.2">
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.75" />
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames BeginTime="0:0:0.4" RepeatBehavior="Forever" Storyboard.TargetName="ELL_WartePunkt2" Storyboard.TargetProperty="Opacity" Duration="0:0:1.2">
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.3" />
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames BeginTime="0:0:0.4" RepeatBehavior="Forever" Storyboard.TargetName="STF_WartePunkt2" Storyboard.TargetProperty="ScaleX" Duration="0:0:1.2">
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.75" />
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames BeginTime="0:0:0.4" RepeatBehavior="Forever" Storyboard.TargetName="STF_WartePunkt2" Storyboard.TargetProperty="ScaleY" Duration="0:0:1.2">
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
+                                            <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.75" />
+                                        </DoubleAnimationUsingKeyFrames>
                                     </Storyboard>
                                 </BeginStoryboard>
                             </DataTrigger.EnterActions>

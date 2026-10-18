@@ -249,9 +249,13 @@ namespace TestImage
                 e.Handled = true;
             }
 
-            // Shift+↓ → Bild in den Ordner „Besonders".
-            // Nicht in Eingabefeldern: dort markiert Shift+↓ Text.
-            else if (e.Key == Key.Down && Keyboard.Modifiers == ModifierKeys.Shift && !IstTextEingabeAktiv())
+            // Shift+↓ oder B → Bild in den Ordner „Besonders", in BEIDEN Ansichten.
+            // B ist die merkbare Variante neben K für KI-Fehler.
+            // Nicht in Eingabefeldern: dort markiert Shift+↓ Text, und B ist ein Buchstabe.
+            // Wie bei K fällt dafür in den Bilderlisten das Anspringen per B weg.
+            else if (((e.Key == Key.Down && Keyboard.Modifiers == ModifierKeys.Shift)
+                      || (e.Key == Key.B && Keyboard.Modifiers == ModifierKeys.None))
+                     && !IstTextEingabeAktiv())
             {
                 if (vm?.CommandExecuteBildInsBesondersVerschiebenCommand.CanExecute(null) == true)
                 {
@@ -418,6 +422,14 @@ namespace TestImage
                 case Key.S:
                     if (vm.CommandExecuteBildStretchAnpassenCommand.CanExecute(null))
                         vm.CommandExecuteBildStretchAnpassenCommand.Execute(null);
+                    e.Handled = true;
+                    break;
+
+                // 1 → Originalgrösse (100 %) unter dem Mauszeiger, nochmal: eingepasst.
+                // Beide Einsen: die der Zahlenreihe und die des Ziffernblocks.
+                case Key.D1:
+                case Key.NumPad1:
+                    VIEW_Vollbild.ZoomEinsZuEinsUmschalten();
                     e.Handled = true;
                     break;
 

@@ -72,7 +72,11 @@ namespace TestImage
 
         private static void BeimZiehenUeber(object sender, DragEventArgs e)
         {
-            bool passt = HoleOrdner(e) != null;
+            // DragOver feuert laufend; gemeldet wird nur, was spürbar hängt.
+            var mess = System.Diagnostics.Stopwatch.StartNew();
+            bool passt = HoleOrdnerGemerkt(e) != null;
+            if (mess.ElapsedMilliseconds >= 20)
+                System.Diagnostics.Debug.WriteLine($"[Dubletten-Drop] Ordner prüfen beim Ziehen (UI-Faden): {mess.ElapsedMilliseconds} ms");
 
             e.Effects = passt ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
@@ -85,6 +89,10 @@ namespace TestImage
         {
             if (sender is DependencyObject d)
                 SetzeZielAktiv(d, false);
+
+            // Nicht das Datenobjekt eines abgebrochenen Zugs festhalten.
+            _geprüfteDaten = null;
+            _geprüfterOrdner = null;
         }
 
         private static void BeimAblegen(object sender, DragEventArgs e)
@@ -95,13 +103,40 @@ namespace TestImage
             SetzeZielAktiv(d, false);
             e.Handled = true;
 
-            string? ordner = HoleOrdner(e);
+            string? ordner = HoleOrdnerGemerkt(e);
+            _geprüfteDaten = null;
+            _geprüfterOrdner = null;
+
             if (ordner is null)
                 return;
 
             var command = GetCommand(d);
+            var mess = System.Diagnostics.Stopwatch.StartNew();
             if (command?.CanExecute(ordner) == true)
                 command.Execute(ordner);
+            System.Diagnostics.Debug.WriteLine($"[Dubletten-Drop] Ablegen bis zum ersten await (UI-Faden): {mess.ElapsedMilliseconds} ms");
+        }
+
+        /// <summary>Daten des laufenden Zugs und der Ordner, der dafür ermittelt wurde.</summary>
+        private static IDataObject? _geprüfteDaten;
+        private static string? _geprüfterOrdner;
+
+        /// <summary>
+        /// <see cref="HoleOrdner"/> einmal je Zug statt bei jedem DragOver: Das feuert
+        /// laufend, und jedes Mal stand ein Directory.Exists/File.Exists im UI-Faden —
+        /// auf einer schlafenden Platte stockte schon das Ziehen. Das Ergebnis ändert
+        /// sich während eines Zugs nicht; WPF reicht für einen Zug dasselbe Datenobjekt
+        /// durch. Wäre es doch ein neues, wird eben neu geprüft wie bisher.
+        /// </summary>
+        private static string? HoleOrdnerGemerkt(DragEventArgs e)
+        {
+            if (!ReferenceEquals(e.Data, _geprüfteDaten))
+            {
+                _geprüfteDaten = e.Data;
+                _geprüfterOrdner = HoleOrdner(e);
+            }
+
+            return _geprüfterOrdner;
         }
 
         /// <summary>
