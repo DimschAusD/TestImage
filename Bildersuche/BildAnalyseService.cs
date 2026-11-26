@@ -17,7 +17,7 @@ namespace TestImage.Bildersuche
     public sealed class BildAnalyseService : IDisposable
     {
         private readonly SemaphoreSlim _gate = new(1, 1);
-        private readonly GermanQueryTranslator _uebersetzer = new();
+        private readonly GermanQueryTranslator _uebersetzer = new(BegriffUebersetzer.DeutschNachEnglisch);
 
         /// <summary>
         /// Wörter der letzten Suchanfrage, für die es keine Übersetzung gab <b>und</b> die
@@ -328,7 +328,7 @@ namespace TestImage.Bildersuche
         /// Index und sucht alle visuell ähnlichen Bilder im selben Ordner.
         /// </summary>
         /// <param name="kalibrierKomponenten">
-        /// −1 = aus (roher CLIP-Kosinus wie bisher). Ab 0 werden die Embeddings vor dem
+        /// −1 = aus (roher CLIP-Kosinus). Ab 0 werden die Embeddings vor dem
         /// Vergleich zentriert und so viele Hauptkomponenten herausprojiziert
         /// (siehe <see cref="EmbeddingKalibrierung"/>). Die Ähnlichkeitsskala ist dann
         /// eine andere — <paramref name="minSim"/> muss dafür passend gewählt sein.

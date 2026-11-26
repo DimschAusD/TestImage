@@ -40,7 +40,7 @@
     <!--
         Blätter-Pfeile fürs Vollbild: dasselbe Dreieck, aber mit weisser Kontur.
 
-        DERZEIT NICHT VERWENDET: Die Vollbildansicht zeichnet den Pfeil inzwischen selbst
+        DERZEIT NICHT VERWENDET: Die Vollbildansicht zeichnet den Pfeil selbst
         aus zwei Path-Elementen, weil die Kontur dort beim Auftauchen aus den drei Spitzen
         zuläuft — eine Animation, die ein DrawingImage nicht leisten kann. Diese beiden
         Symbole bleiben als ruhige Fassung stehen, falls die Animation wieder entfällt.
@@ -143,9 +143,9 @@
     <!--
         ===== Abbrechen: X im Kreis =====
 
-        Gefüllter Kreis mit weissem X. Vorher waren es zwei gedrehte Balken in einer
-        GeometryGroup — deren FillRule ist in WPF standardmässig EvenOdd, und wo sich
-        die Balken überlagerten, blieb eine ausgestanzte Raute leer.
+        Gefüllter Kreis mit weissem X. Nicht als zwei gedrehte Balken in einer
+        GeometryGroup: Deren FillRule ist in WPF standardmässig EvenOdd, und wo sich
+        die Balken überlagern, bleibt eine ausgestanzte Raute leer.
 
         Der Kreis trägt die Farbe mit viel Fläche: Rot (Abgleich über den ganzen Ordner)
         und Orange (Abgleich mit dem angezeigten Bild) bleiben auch bei 16 Pixeln

@@ -112,6 +112,144 @@ namespace TestImage.Bildersuche
             return false;
         }
 
+        /// <summary>
+        /// Was die EXIF-Angaben über Lage und Grösse des Bildes sagen, neben den echten
+        /// Pixelmassen. <see cref="Lesbar"/> ist false, wenn das Format hier keine
+        /// EXIF-Abfrage erlaubt oder die Datei nicht zu öffnen war — dann kein Urteil.
+        /// </summary>
+        internal readonly record struct ExifLage(
+            bool Lesbar, int? Drehwert, int? ExifBreite, int? ExifHöhe, int PixelBreite, int PixelHöhe);
+
+        /// <summary>
+        /// Liest Drehwert (Tag 274) und die EXIF-Masse (40962/40963).
+        ///
+        /// Nur JPEG und TIFF: Dort liegen die Felder an festen Pfaden, die der WPF-Dekoder
+        /// kennt. PNG, GIF und WebP tragen EXIF selten und anders verpackt — eine Abfrage
+        /// ins Leere sähe dort aus wie „keine Drehung", und das wäre ein Urteil ohne Befund.
+        ///
+        /// BitmapCacheOption.None: Gelesen werden nur Kopf und Metadaten, keine Pixel.
+        /// </summary>
+        internal static ExifLage LiesExifLage(string pfad)
+        {
+            try
+            {
+                using var fs = File.OpenRead(pfad);
+                var frame = BitmapFrame.Create(
+                    fs, BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
+                    BitmapCacheOption.None);
+
+                int pixelBreite = frame.PixelWidth;
+                int pixelHöhe = frame.PixelHeight;
+
+                // Ohne Metadatenblock gibt es auch keine Drehung — die Anzeige stimmt.
+                if (frame.Metadata is not BitmapMetadata meta)
+                {
+                    string endung = Path.GetExtension(pfad).ToLowerInvariant();
+                    bool jpegOderTiff = endung is ".jpg" or ".jpeg" or ".jfif" or ".tif" or ".tiff";
+                    return new ExifLage(jpegOderTiff, null, null, null, pixelBreite, pixelHöhe);
+                }
+
+                if (LiesExifFelder(meta) is not { } felder)
+                {
+                    return new ExifLage(false, null, null, null, pixelBreite, pixelHöhe);
+                }
+
+                return new ExifLage(true, felder.Drehwert, felder.Breite, felder.Höhe, pixelBreite, pixelHöhe);
+            }
+            catch
+            {
+                // Unlesbar — darüber urteilt das Feld D, nicht dieses.
+                return new ExifLage(false, null, null, null, 0, 0);
+            }
+        }
+
+        /// <summary>Drehwert und EXIF-Masse, jeweils null, wenn nicht eingetragen.</summary>
+        internal readonly record struct ExifFelder(int? Drehwert, int? Breite, int? Höhe);
+
+        /// <summary>
+        /// Die Abfragen selbst — gemeinsam für die Prüf-Ampel und BRD_Bildinfo, damit
+        /// beide dasselbe sehen. null, wenn das Format keine EXIF-Abfrage erlaubt.
+        /// </summary>
+        internal static ExifFelder? LiesExifFelder(BitmapMetadata meta)
+        {
+            string? wurzel;
+
+            try
+            {
+                wurzel = meta.Format switch
+                {
+                    "jpg" => "/app1/ifd",
+                    "tiff" => "/ifd",
+                    _ => null
+                };
+            }
+            catch
+            {
+                return null;
+            }
+
+            if (wurzel is null)
+            {
+                return null;
+            }
+
+            return new ExifFelder(
+                LiesZahl(meta, wurzel + "/{ushort=274}"),
+                LiesZahl(meta, wurzel + "/exif/{ushort=40962}"),
+                LiesZahl(meta, wurzel + "/exif/{ushort=40963}"));
+        }
+
+        /// <summary>
+        /// Wie das Bild laut Drehwert zur richtigen Ansicht gedreht oder gespiegelt wird.
+        /// Leer bei einem Wert ausserhalb von 1 bis 8.
+        /// </summary>
+        internal static string BeschreibeDrehwert(int drehwert) => drehwert switch
+        {
+            1 => "aufrecht",
+            2 => "waagrecht gespiegelt",
+            3 => "um 180° gedreht",
+            4 => "senkrecht gespiegelt",
+            5 => "waagrecht gespiegelt und um 90° gegen den Uhrzeigersinn gedreht",
+            6 => "um 90° im Uhrzeigersinn gedreht",
+            7 => "waagrecht gespiegelt und um 90° im Uhrzeigersinn gedreht",
+            8 => "um 90° gegen den Uhrzeigersinn gedreht",
+            _ => string.Empty
+        };
+
+        /// <summary>
+        /// Abweichung, bis zu der EXIF- und Pixelmasse als gleich gelten. JPEG rechnet in
+        /// Blöcken bis 16 Pixel, und manche Kameras tragen die aufgefüllte Grösse ein.
+        /// </summary>
+        internal const int ExifMassToleranz = 16;
+
+        /// <summary>
+        /// EXIF-Masse passen zu den Pixeln. Vertauscht gilt ebenfalls als passend: Manche
+        /// Programme tragen die Masse nach der Drehung ein, andere davor.
+        /// </summary>
+        internal static bool ExifMassePassen(int exifBreite, int exifHöhe, int pixelBreite, int pixelHöhe)
+            => (Math.Abs(exifBreite - pixelBreite) <= ExifMassToleranz && Math.Abs(exifHöhe - pixelHöhe) <= ExifMassToleranz)
+            || (Math.Abs(exifBreite - pixelHöhe) <= ExifMassToleranz && Math.Abs(exifHöhe - pixelBreite) <= ExifMassToleranz);
+
+        /// <summary>EXIF-Zahlen kommen je nach Schreiber als ushort, uint oder int.</summary>
+        private static int? LiesZahl(BitmapMetadata meta, string abfrage)
+        {
+            try
+            {
+                return meta.GetQuery(abfrage) switch
+                {
+                    ushort u => u,
+                    short s => s,
+                    uint u when u <= int.MaxValue => (int)u,
+                    int i => i,
+                    _ => null
+                };
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private static bool HatText(Func<string?> lese)
         {
             try { return !string.IsNullOrWhiteSpace(lese()); }

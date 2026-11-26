@@ -98,8 +98,8 @@ namespace TestImage.Bildersuche
         /// noch einmal zu lesen: Aus Summe, Quadratsumme und Anzahl entstehen Muster und
         /// Gewichte genauso, als wäre alles auf einmal gelernt worden.
         ///
-        /// <c>null</c> bei Mustern aus Dateien vor dieser Erweiterung. Die prüfen weiter
-        /// wie bisher, lassen sich aber nicht fortschreiben — dafür müssen sie einmal neu
+        /// <c>null</c> bei Mustern aus älteren Dateien ohne diese Summen. Die prüfen
+        /// normal, lassen sich aber nicht fortschreiben — dafür müssen sie einmal neu
         /// gelernt werden. Zurückrechnen liesse sich das nicht: Das gespeicherte Muster ist
         /// mittelwertfrei zentriert, und die Gewichte sind auf den Median der Streuungen
         /// normiert. Beide Male ist der Bezugswert weg.
@@ -163,9 +163,9 @@ namespace TestImage.Bildersuche
         /// bekommt eine Schwelle auf der Untergrenze, und dort trifft sie unmarkierte
         /// Bilder ebenso häufig wie markierte: Beim Indexieren des eigenen Lernordners
         /// sieht das nach Erkennung aus (die Lernbilder liegen bauartbedingt oben),
-        /// bei jedem anderen Ordner kommt Zufall heraus. Genau dieser Unterschied —
+        /// bei jedem anderen Ordner kommt Zufall heraus. Erkennbar ist das am Muster
         /// „am Lernordner gelernt findet nichts, am geprüften Ordner gelernt findet
-        /// alles" — war der Anlass für diese Grenze.
+        /// alles".
         ///
         /// Ein nicht gemessenes Muster (<c>null</c>) zählt <b>nicht</b> als belegt. Das
         /// ist kein vorsorgliches Misstrauen: Jedes gespeicherte Muster aus der Zeit davor
@@ -498,16 +498,16 @@ namespace TestImage.Bildersuche
         /// Musters <b>nicht</b> dabei waren (leave-one-out) — und liefert zugleich, wie
         /// gut das Muster ein ungesehenes Bild überhaupt erkennt.
         ///
-        /// Vorher wurde an denselben Bildern gemessen, aus denen das Muster gemittelt
-        /// war. Das misst nicht das Zeichen, sondern die Selbsterkennung: Jedes Beispiel
+        /// Nicht an denselben Bildern messen, aus denen das Muster gemittelt ist. Das
+        /// misst nicht das Zeichen, sondern die Selbsterkennung: Jedes Beispiel
         /// steckt mit 1/n im Mittelwert, und schon rein zufälliges Rauschen erreicht
         /// dadurch eine Korrelation von rund 1/√n mit sich selbst. Nachgemessen an 21
         /// DeviantArt-Bildern: mitgelernt 0,167 … 0,324 (Median 0,243 ≈ 1/√21), dieselben
-        /// Bilder ungesehen −0,006 … 0,104 (Median 0,040). Die daraus eingemessene
-        /// Schwelle von 0,154 lag mitten in der Selbsterkennung — sie liess genau die
-        /// Lernbilder durch und sonst nichts. In der Bedienung sah das aus, als erkenne
+        /// Bilder ungesehen −0,006 … 0,104 (Median 0,040). Eine mitgelernt eingemessene
+        /// Schwelle (dort 0,154) liegt mitten in der Selbsterkennung — sie lässt genau die
+        /// Lernbilder durch und sonst nichts. In der Bedienung sieht das aus, als erkenne
         /// das Muster „seinen" Ordner, einen zweiten mit demselben Zeichen aber nicht;
-        /// tatsächlich erkannte es nur sich selbst.
+        /// tatsächlich erkennt es nur sich selbst.
         ///
         /// Die ausgelassenen Muster entstehen aus den laufenden Summen: Ein Beispiel
         /// abziehen kostet einen Durchlauf über die Bildpunkte, nicht über alle Bilder.
@@ -1027,7 +1027,7 @@ namespace TestImage.Bildersuche
             public string Name { get; set; } = string.Empty;
             public WasserzeichenVorverarbeitung Modus { get; set; }
 
-            /// <summary>Fehlt in Dateien vor der Bereichswahl – dann gilt die Mitte, wie bisher.</summary>
+            /// <summary>Fehlt in älteren Dateien – dann gilt die Mitte.</summary>
             public WasserzeichenBereich Bereich { get; set; } = WasserzeichenBereich.Mitte;
 
             /// <summary>Eigene Schwelle; 0 in alten Dateien – dann gilt der allgemeine Wert.</summary>

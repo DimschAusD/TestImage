@@ -15,13 +15,12 @@ namespace TestImage
     ///
     /// <b>Verglichen wird innerhalb des Ordners, nicht gegen feste Zahlen.</b>
     ///
-    /// Der erste Entwurf hatte Konstanten — 0,45 Byte je Pixel und so weiter. Die hätten
-    /// eingemessen werden müssen, und zwar an einem Bestand von 200 GB. Zwei Dinge
-    /// sprechen dagegen:
+    /// Feste Schwellen — etwa 0,45 Byte je Pixel — müssten an einem grossen Bestand
+    /// eingemessen werden. Zwei Dinge sprechen dagegen:
     ///
     /// <list type="number">
     /// <item>Wer die Anwendung mit fünf Bildern benutzt, hat nichts einzumessen. Ein
-    ///       Entwurf, der ohne grossen Bestand nicht funktioniert, ist der falsche.</item>
+    ///       Verfahren, das ohne grossen Bestand nicht funktioniert, ist das falsche.</item>
     /// <item>Eine eingemessene Zahl gilt für den Bestand, an dem sie entstand. Ein
     ///       Künstler mit flächigen Farben komprimiert ganz anders als einer, der
     ///       malerisch arbeitet — beim nächsten Ordner läge sie wieder daneben.</item>
@@ -199,7 +198,95 @@ namespace TestImage
         [ObservableProperty]
         public partial string HeaderText { get; set; } = "Dateikopf passt zur Endung – noch nicht geprüft";
 
+        /// <summary>
+        /// EXIF-Drehwert ungleich 1. BitmapImage wertet ihn nicht aus: Das Bild steht hier
+        /// anders als im Explorer. Nur mit CHK_BildPrüfen, sonst null (grau).
+        /// <br>  Ampelfarbe: ConverterAmpelFarbe — true heisst auffaellig.</br>
+        /// </summary>
+        [ObservableProperty]
+        public partial bool? IsExifGedreht { get; set; }
+
+        /// <summary>
+        /// EXIF-Masse weichen von den Pixelmassen ab — nach der Aufnahme beschnitten oder
+        /// verkleinert, ohne die Angaben nachzuführen.
+        /// <br>  Ampelfarbe: ConverterAmpelFarbe — true heisst auffaellig.</br>
+        /// </summary>
+        [ObservableProperty]
+        public partial bool? IsExifMasseAbweichend { get; set; }
+
+        [ObservableProperty]
+        public partial string ExifAusrichtungText { get; set; } = ExifNichtGeprüft;
+
+        [ObservableProperty]
+        public partial string ExifMasseText { get; set; } = ExifNichtGeprüft;
+
+        private const string ExifNichtGeprüft = "Noch nicht geprüft – läuft nur mit Häkchen „Prüfen“.";
+
         #endregion
+
+        /// <summary>
+        /// Setzt die beiden EXIF-Felder der Ampel. null setzt sie zurück auf grau.
+        /// </summary>
+        private void SetzeExifBefund(Bildersuche.MetadatenPruefer.ExifLage? lage)
+        {
+            if (lage is not { } l)
+            {
+                IsExifGedreht = null;
+                IsExifMasseAbweichend = null;
+                ExifAusrichtungText = ExifNichtGeprüft;
+                ExifMasseText = ExifNichtGeprüft;
+                return;
+            }
+
+            if (!l.Lesbar)
+            {
+                IsExifGedreht = null;
+                IsExifMasseAbweichend = null;
+                ExifAusrichtungText = "Aus diesem Format liest die Prüfung keine EXIF-Angaben – kein Urteil.";
+                ExifMasseText = ExifAusrichtungText;
+                return;
+            }
+
+            // Ausrichtung
+            if (l.Drehwert is null or 1)
+            {
+                IsExifGedreht = false;
+                ExifAusrichtungText = l.Drehwert is null
+                    ? "Kein Drehwert eingetragen. Hier und im Explorer steht das Bild gleich."
+                    : "Drehwert 1: aufrecht. Hier und im Explorer steht das Bild gleich.";
+            }
+            else
+            {
+                IsExifGedreht = true;
+
+                string wie = Bildersuche.MetadatenPruefer.BeschreibeDrehwert(l.Drehwert.Value);
+
+                ExifAusrichtungText = wie.Length == 0
+                    ? $"Ungültiger Drehwert {l.Drehwert}. Programme deuten ihn unterschiedlich."
+                    : $"Drehwert {l.Drehwert}: Zur richtigen Ansicht wird das Bild {wie}.\n"
+                      + "Diese Anzeige dreht nicht mit – der Explorer zeigt es anders als hier.";
+            }
+
+            // Masse
+            if (l.ExifBreite is not int eb || l.ExifHöhe is not int eh)
+            {
+                IsExifMasseAbweichend = null;
+                ExifMasseText = "Keine Masse in den EXIF-Angaben – nichts zu vergleichen.";
+                return;
+            }
+
+            int pb = l.PixelBreite;
+            int ph = l.PixelHöhe;
+
+            bool passt = Bildersuche.MetadatenPruefer.ExifMassePassen(eb, eh, pb, ph);
+
+            IsExifMasseAbweichend = !passt;
+            ExifMasseText = passt
+                ? $"EXIF und Datei stimmen überein: {pb} × {ph}."
+                : $"EXIF nennt {eb} × {eh}, die Datei hat {pb} × {ph}.\n"
+                  + "Vermutlich nach der Aufnahme beschnitten oder verkleinert. Programme, die "
+                  + "sich auf die EXIF-Masse verlassen, zeigen es verzerrt.";
+        }
 
         /// <summary>
         /// Setzt den Erklärtext zum Kopf/Endung-Feld aus dem Prüfergebnis.

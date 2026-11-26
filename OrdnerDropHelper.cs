@@ -126,7 +126,7 @@ namespace TestImage
         /// laufend, und jedes Mal stand ein Directory.Exists/File.Exists im UI-Faden —
         /// auf einer schlafenden Platte stockte schon das Ziehen. Das Ergebnis ändert
         /// sich während eines Zugs nicht; WPF reicht für einen Zug dasselbe Datenobjekt
-        /// durch. Wäre es doch ein neues, wird eben neu geprüft wie bisher.
+        /// durch. Wäre es doch ein neues, wird eben neu geprüft.
         /// </summary>
         private static string? HoleOrdnerGemerkt(DragEventArgs e)
         {

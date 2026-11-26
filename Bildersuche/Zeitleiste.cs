@@ -62,10 +62,9 @@ namespace TestImage.Bildersuche
         /// <summary>
         /// Farbe des Balkens: grün, wo Bilder liegen — sonst ein neutrales Grau.
         ///
-        /// Leere Monate bekommen weiterhin einen Sockel, damit man sieht, dass die Stelle
-        /// zum Band gehört. Vorher war dieser Sockel aber grün wie die echten Balken, und
-        /// über ein ganzes leeres Jahr hinweg sah das aus wie eine Reihe kleiner Treffer.
-        /// Grün heisst jetzt: hier liegt etwas.
+        /// Leere Monate bekommen einen Sockel, damit man sieht, dass die Stelle zum Band
+        /// gehört — grau, nicht grün: Grün über ein ganzes leeres Jahr sähe aus wie eine
+        /// Reihe kleiner Treffer. Grün heisst: hier liegt etwas.
         /// </summary>
         public System.Windows.Media.Brush Farbe { get; set; } =
             System.Windows.Media.Brushes.Gray;

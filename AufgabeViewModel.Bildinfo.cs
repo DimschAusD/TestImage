@@ -15,6 +15,12 @@ namespace TestImage
         public string Feld { get; init; } = string.Empty;
 
         public string Wert { get; init; } = string.Empty;
+
+        /// <summary>
+        /// Steht ganz unten, durch eine Linie abgesetzt: Angaben, die man dem Bild nicht
+        /// ansieht und die nur in der Datei mitreisen.
+        /// </summary>
+        public bool Abgesetzt { get; init; }
     }
 
     /// <summary>
@@ -48,7 +54,7 @@ namespace TestImage
 
         /// <summary>
         /// Erklärfeld unten im Eigenschaften-Feld eingeklappt; überdauert den Neustart.
-        /// Eingeklappt erscheinen die Tooltips der Vollbildansicht wieder wie früher.
+        /// Eingeklappt übernehmen wieder die Tooltips der Vollbildansicht.
         /// </summary>
         [ObservableProperty]
         public partial bool IsErklärungEingeklappt { get; set; } = Einstellungen.ErklärungEingeklappt;
@@ -172,10 +178,14 @@ namespace TestImage
             if (!string.Equals(SelectedBildchen?.BName, pfad, StringComparison.OrdinalIgnoreCase))
                 return;
 
-            foreach (var zeile in zeilen)
+            foreach (var zeile in zeilen.Where(z => !z.Abgesetzt))
                 BildinfoZeilen.Add(zeile);
 
             ErgaenzeErkanntenText(pfad);
+
+            // Abgesetzte Angaben zuletzt, auch nach dem erkannten Text.
+            foreach (var zeile in zeilen.Where(z => z.Abgesetzt))
+                BildinfoZeilen.Add(zeile);
         }
 
         /// <summary>
@@ -183,7 +193,7 @@ namespace TestImage
         ///
         /// Bewusst ohne eigene Erkennung: Ein Bild zu lesen dauert Sekunden, und beim
         /// Blättern liefe das für jedes Bild an. Was noch nicht gelesen ist, bleibt hier
-        /// leer; die Texterkennung selbst wird wie bisher über ihre eigene Karte angestossen.
+        /// leer; die Texterkennung selbst wird über ihre eigene Karte angestossen.
         /// </summary>
         private void ErgaenzeErkanntenText(string pfad)
         {
@@ -309,7 +319,10 @@ namespace TestImage
                     zeilen.Add(new BildinfoZeile { Feld = "Farbtiefe", Wert = $"{bits} Bit" });
 
                 if (rahmen.Metadata is System.Windows.Media.Imaging.BitmapMetadata meta)
+                {
                     LiesAufnahmedaten(meta, zeilen);
+                    LiesExifLage(meta, rahmen.PixelWidth, rahmen.PixelHeight, zeilen);
+                }
             }
             catch
             {
@@ -363,6 +376,53 @@ namespace TestImage
             double? brennweite = Bruchwert(Abfrage(meta, "/app1/ifd/exif/{ushort=37386}"));
             if (brennweite is > 0)
                 zeilen.Add(new BildinfoZeile { Feld = "Brennweite", Wert = $"{brennweite.Value:0.#} mm" });
+        }
+
+        /// <summary>
+        /// Drehwert und EXIF-Masse — dieselben Felder, die die Prüf-Ampel als A und M
+        /// bewertet. Fehlten sie hier, meldete die Ampel EXIF-Angaben, die im
+        /// Eigenschaften-Feld nirgends zu sehen waren.
+        ///
+        /// Ein Eintrag für beide, abgesetzt ganz unten: Man sieht sie dem Bild nicht an.
+        /// Gibt es keins der beiden Felder, entsteht auch kein Eintrag.
+        /// </summary>
+        private static void LiesExifLage(
+            System.Windows.Media.Imaging.BitmapMetadata meta,
+            int pixelBreite,
+            int pixelHöhe,
+            System.Collections.Generic.List<BildinfoZeile> zeilen)
+        {
+            if (MetadatenPruefer.LiesExifFelder(meta) is not { } felder)
+                return;
+
+            var teile = new System.Collections.Generic.List<string>();
+
+            if (felder.Drehwert is int drehwert)
+            {
+                string wie = MetadatenPruefer.BeschreibeDrehwert(drehwert);
+                teile.Add(wie.Length > 0
+                    ? $"Ausrichtung: {drehwert} – {wie}"
+                    : $"Ausrichtung: {drehwert} – ungültiger Wert");
+            }
+
+            if (felder.Breite is int breite && felder.Höhe is int höhe)
+            {
+                // Gleich heisst: dieselben Zahlen wie unter „Maße" oben — nicht noch
+                // einmal hinschreiben, ein Häkchen genügt. Nur eine Abweichung ist eine Angabe.
+                teile.Add(MetadatenPruefer.ExifMassePassen(breite, höhe, pixelBreite, pixelHöhe)
+                    ? "Maße: ✓"
+                    : $"Maße: {breite} × {höhe} – die Datei hat {pixelBreite} × {pixelHöhe}");
+            }
+
+            if (teile.Count == 0)
+                return;
+
+            zeilen.Add(new BildinfoZeile
+            {
+                Feld = "EXIF",
+                Wert = string.Join("\n", teile),
+                Abgesetzt = true
+            });
         }
 
         private static object? Abfrage(System.Windows.Media.Imaging.BitmapMetadata meta, string pfad)

@@ -1724,9 +1724,9 @@ namespace TestImage.Bildersuche
 
         /// <summary>
         /// Absatz für die Rückfrage, wenn es keinen Papierkorb gibt. Die Rückfrage selbst
-        /// fragt dann nach endgültigem Löschen und lässt die Anleitung zum Zurückholen weg —
-        /// vorher stand die Warnung unter „Nichts wird endgültig gelöscht" und widersprach
-        /// dem Satz direkt darüber.
+        /// fragt dann nach endgültigem Löschen und lässt die Anleitung zum Zurückholen weg.
+        /// Die Warnung darf nicht unter „Nichts wird endgültig gelöscht" stehen — sie
+        /// widerspräche dem Satz direkt darüber.
         /// </summary>
         private static string Warntext(string grund) =>
             "\n\nACHTUNG — hier gibt es keinen Papierkorb:\n"

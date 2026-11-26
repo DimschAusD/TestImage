@@ -122,11 +122,10 @@ namespace TestImage.Bildersuche
                 // Die sichtbare Datei ist das Zeichen dafür, dass dieser Ordner gelesen
                 // wurde; man sieht es beim Durchblättern im Explorer ohne nachzusehen.
                 //
-                // Ein früherer Versuch mit dem Versteckt-Attribut hatte einen bösen
-                // Nebeneffekt: File.Create scheitert an einer versteckten Datei mit
-                // UnauthorizedAccessException. Nur das allererste Speichern gelang, jedes
-                // weitere fiel still in den catch-Zweig — im Ordner blieben für immer die
-                // zuerst gelesenen 25 Bilder stehen.
+                // Versteckt ginge es auch technisch nicht: File.Create scheitert an einer
+                // versteckten Datei mit UnauthorizedAccessException. Nur das allererste
+                // Speichern gelänge, jedes weitere fiele still in den catch-Zweig, und der
+                // Cache bliebe für immer auf dem Stand des ersten Speicherns.
                 using (FileStream fs = File.Create(pfad))
                 {
                     JsonSerializer.Serialize(fs, new CacheDatei
@@ -196,7 +195,7 @@ namespace TestImage.Bildersuche
         /// und Prüfen nicht auseinanderlaufen können. Ändert eine neue Plugin-Fassung
         /// den gelesenen Text, hier hochzählen — dann wird mit Kreuzchen neu gelesen.
         /// </summary>
-        internal const int SchraegStufeVoll = 6;
+        internal const int SchraegStufeVoll = 7;
 
         /// <summary>Nimmt einen erkannten Text auf. Ein vorhandener Eintrag wird ersetzt.</summary>
         /// <param name="schraegStufe">

@@ -356,9 +356,10 @@ namespace TestImage
         /// Darf die Ansicht jetzt wackeln?
         ///
         /// Das Wackeln heisst „hier ist Schluss" — Anfang oder Ende der Liste. Es lief
-        /// aber auch dann, wenn der Weg nur für einen Augenblick versperrt ist, weil das
-        /// nächste Bild noch lädt: Die Pfeile hängen an <c>PrüfungLäuft</c> und melden
-        /// solange <c>CanExecute == false</c>, ganz gleich, wo in der Liste man steht.
+        /// aber auch dann, wenn der Weg nur für einen Augenblick versperrt ist, weil ein
+        /// langer Vorgang läuft: Die Pfeile melden dann <c>CanExecute == false</c>, ganz
+        /// gleich, wo in der Liste man steht. (Das blosse Bildladen sperrt sie nicht
+        /// mehr, siehe AufgabeViewModel.Schnellblättern.cs.)
         /// Damit stand dieselbe Bewegung für zwei ganz verschiedene Sachverhalte, und der
         /// häufigere von beiden war der falsche: Mitten in der Liste zu wackeln sieht aus,
         /// als wäre die Liste dort zu Ende. Auf einer langsamen Platte war das der
@@ -414,9 +415,8 @@ namespace TestImage
         {
             switch (e.Key)
             {
-                // K steht nicht mehr hier, sondern weiter oben in Window_PreviewKeyDown:
-                // Es gilt inzwischen in beiden Ansichten und wird deshalb vor dieser
-                // Methode abgefangen. Ein Fall hier wäre toter Code.
+                // K fehlt hier absichtlich: Es gilt in beiden Ansichten und wird deshalb
+                // schon in Window_PreviewKeyDown abgefangen. Ein Fall hier wäre toter Code.
 
                 // S → Bildgrösse/Stretch umschalten
                 case Key.S:

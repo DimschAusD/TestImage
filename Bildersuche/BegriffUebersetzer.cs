@@ -16,6 +16,15 @@ namespace TestImage.Bildersuche
         public static string ZuDeutsch(string englisch)
             => Map.TryGetValue(englisch, out string? de) ? de : englisch;
 
+        /// <summary>
+        /// Die Tabelle rückwärts, deutsch → englisch. Damit kennt die Freitextsuche jeden
+        /// Begriff, den Übersicht und Autovervollständigung auf Deutsch anbieten. Mehrere
+        /// englische Begriffe mit demselben deutschen („staircase“, „stairs“ → „Treppe“)
+        /// liefern mehrere Paare; der Übersetzer nimmt das erste.
+        /// </summary>
+        public static IEnumerable<KeyValuePair<string, string>> DeutschNachEnglisch
+            => Map.Select(p => new KeyValuePair<string, string>(p.Value, p.Key));
+
         /// <summary>Alle deutschen Begriffe, alphabetisch sortiert (lazy, da Map später steht).</summary>
         private static readonly Lazy<string[]> DeutschSortiert = new(() => Map.Values
             .Distinct(StringComparer.OrdinalIgnoreCase)

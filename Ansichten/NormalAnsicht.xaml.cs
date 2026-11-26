@@ -386,7 +386,7 @@ namespace TestImage.Ansichten
         /// <summary>
         /// Merkt sich, welche Miniatur gegriffen wurde. Gezogen wird erst in
         /// <see cref="Miniatur_Ziehen"/>, wenn die Maus weit genug gewandert ist — ein
-        /// gewöhnlicher Klick wählt nur aus wie bisher.
+        /// gewöhnlicher Klick wählt nur aus.
         ///
         /// Nur über einer Kachel: Ohne diese Prüfung würde ein Zug an der Bildlaufleiste
         /// das ausgewählte Bild mitnehmen.

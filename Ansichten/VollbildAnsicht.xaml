@@ -17,6 +17,26 @@
 
     <UserControl.Resources>
         <!--
+            Nur für den Designer (d:ItemsSource von IC_Bildinfo): Zeilen wie zur Laufzeit,
+            damit der abgesetzte EXIF-Eintrag mit Linie und Häkchen zu sehen ist —
+            d:SampleData füllt Abgesetzt nicht verlässlich.
+        -->
+        <x:Array x:Key="BildinfoBeispiel" Type="{x:Type local:BildinfoZeile}">
+            <local:BildinfoZeile Feld="Maße" Wert="4000 × 6000 Punkte" />
+            <local:BildinfoZeile Feld="Auflösung" Wert="300 DPI" />
+            <local:BildinfoZeile Feld="Farbtiefe" Wert="24 Bit" />
+            <local:BildinfoZeile Feld="Kamera" Wert="Canon EOS 5D Mark IV" />
+            <local:BildinfoZeile Feld="Aufgenommen" Wert="14.06.2019 18:42" />
+            <local:BildinfoZeile Feld="Grösse" Wert="8,4 MB" />
+            <local:BildinfoZeile Feld="Geändert" Wert="02.07.2019 09:15" />
+            <local:BildinfoZeile Feld="Format" Wert="JPG" />
+            <local:BildinfoZeile
+                Abgesetzt="True"
+                Feld="EXIF"
+                Wert="Ausrichtung: 6 – um 90° im Uhrzeigersinn gedreht&#x0a;Maße: ✓" />
+        </x:Array>
+
+        <!--
             Dunkle Pille für die schwebenden Knöpfe oben rechts: über einem Bild muss der
             Knopf lesbar bleiben, ohne es zu beanspruchen. Entspricht dem, was
             BTN_BildmodusVollbild seit jeher fest eingebaut hat.
@@ -53,93 +73,7 @@
             setzt ZoomZustandAnwenden an der Wurzel.
         -->
         <ansichten:ErklärungMausZeigt x:Key="MausZeigt" />
-        <ansichten:ErklärungTasten x:Key="Tasten" />
-
-        <!--
-            Tastenkappe für eine Taste aus Erklärung.Taste: dunkel gefüllt mit hellerem
-            Rand, wie eine echte Taste. Die Pfeile sind gezeichnet, nicht geschrieben — als
-            Schriftzeichen in 11 pt liess sich der Pfeil nur erahnen. Shift bekommt den
-            Pfeil nach oben und das Wort, alles andere (I, F11) steht als Text darin.
-            Ein einzelnes „+" zwischen zwei Tasten zeigt eine Kombination an.
-
-            Gemeinsam für das Erklärfeld und die Beschriftung an den Blätterpfeilen.
-        -->
-        <DataTemplate x:Key="DT_Taste">
-            <Border
-                x:Name="BRD_Kappe"
-                MinWidth="18"
-                Height="18"
-                Margin="4,0,0,0"
-                Padding="4,0"
-                Background="#FF2E2E2E"
-                BorderBrush="#FF6A6A6A"
-                BorderThickness="1.5"
-                CornerRadius="3">
-                <StackPanel
-                    x:Name="STP_Kappe"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Orientation="Horizontal">
-                    <Path
-                        x:Name="PTH_KappePfeil"
-                        Width="10"
-                        Height="10"
-                        VerticalAlignment="Center"
-                        Stroke="White"
-                        StrokeEndLineCap="Round"
-                        StrokeLineJoin="Round"
-                        StrokeStartLineCap="Round"
-                        StrokeThickness="1.6"
-                        Visibility="Collapsed" />
-                    <TextBlock
-                        x:Name="TXT_KappeText"
-                        VerticalAlignment="Center"
-                        FontSize="11"
-                        FontWeight="SemiBold"
-                        Foreground="White"
-                        Text="{Binding}" />
-                </StackPanel>
-            </Border>
-            <DataTemplate.Triggers>
-                <DataTrigger Binding="{Binding}" Value="←">
-                    <Setter TargetName="PTH_KappePfeil" Property="Data" Value="M 9,5 L 1,5 M 4.5,1.5 L 1,5 L 4.5,8.5" />
-                    <Setter TargetName="PTH_KappePfeil" Property="Visibility" Value="Visible" />
-                    <Setter TargetName="TXT_KappeText" Property="Visibility" Value="Collapsed" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding}" Value="→">
-                    <Setter TargetName="PTH_KappePfeil" Property="Data" Value="M 1,5 L 9,5 M 5.5,1.5 L 9,5 L 5.5,8.5" />
-                    <Setter TargetName="PTH_KappePfeil" Property="Visibility" Value="Visible" />
-                    <Setter TargetName="TXT_KappeText" Property="Visibility" Value="Collapsed" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding}" Value="↑">
-                    <Setter TargetName="PTH_KappePfeil" Property="Data" Value="M 5,9 L 5,1 M 1.5,4.5 L 5,1 L 8.5,4.5" />
-                    <Setter TargetName="PTH_KappePfeil" Property="Visibility" Value="Visible" />
-                    <Setter TargetName="TXT_KappeText" Property="Visibility" Value="Collapsed" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding}" Value="↓">
-                    <Setter TargetName="PTH_KappePfeil" Property="Data" Value="M 5,1 L 5,9 M 1.5,5.5 L 5,9 L 8.5,5.5" />
-                    <Setter TargetName="PTH_KappePfeil" Property="Visibility" Value="Visible" />
-                    <Setter TargetName="TXT_KappeText" Property="Visibility" Value="Collapsed" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding}" Value="Shift">
-                    <Setter TargetName="PTH_KappePfeil" Property="Data" Value="M 5,9.5 L 5,1 M 1.5,4.5 L 5,1 L 8.5,4.5" />
-                    <Setter TargetName="PTH_KappePfeil" Property="Visibility" Value="Visible" />
-                    <Setter TargetName="TXT_KappeText" Property="Margin" Value="4,0,0,0" />
-                    <Setter TargetName="BRD_Kappe" Property="Padding" Value="5,0,6,0" />
-                </DataTrigger>
-                <!--
-                    „+" verbindet zwei Tasten zu einer Kombination (Shift + ↓) und ist
-                    selbst keine Taste: ohne Kappe, nur das Zeichen, eng an den Nachbarn.
-                -->
-                <DataTrigger Binding="{Binding}" Value="+">
-                    <Setter TargetName="BRD_Kappe" Property="Background" Value="Transparent" />
-                    <Setter TargetName="BRD_Kappe" Property="BorderThickness" Value="0" />
-                    <Setter TargetName="BRD_Kappe" Property="MinWidth" Value="0" />
-                    <Setter TargetName="BRD_Kappe" Property="Padding" Value="0" />
-                    <Setter TargetName="TXT_KappeText" Property="Foreground" Value="#FFB0B0B0" />
-                </DataTrigger>
-            </DataTemplate.Triggers>
-        </DataTemplate>
+        <!--  Tastenkappen (DT_Taste) und ihr Umsetzer „Tasten" stehen in App.xaml.  -->
 
         <sys:String x:Key="ErklärungBildEingepasst">Mausrad vergrössert an der Stelle unter der Maus, 1 springt dort auf Originalgrösse. ← und → blättern, ↓ sortiert aus, Shift + ↓ legt das Bild nach „Besonders", ↑ holt es zurück oder macht die letzte Verschiebung rückgängig. F1 zeigt alle Tasten. Links und rechts am Rand liegen die Blätterzonen, am unteren Rand erscheint die Miniaturleiste.</sys:String>
         <sys:String x:Key="ErklärungBildVergrössert">Ziehen mit gedrückter linker Maustaste verschiebt den Ausschnitt, Doppelklick passt das Bild wieder ein, 1 springt auf Originalgrösse und bei 100 % zurück, Mausrad ändert die Stufe. Solange das Bild vergrössert ist, sind Blätterzonen und Miniaturleiste aus.</sys:String>
@@ -153,7 +87,7 @@
         behält). Im vergrösserten Bild verschiebt Ziehen mit der linken Maustaste den
         Ausschnitt, Doppelklick stellt das eingepasste Bild wieder her; die Zieh-Ereignisse
         laufen als Preview, damit sie auch über der unteren Hover-Zone ankommen. Bei 100 %
-        greift nichts davon — dann gehören die Klicks wie bisher den Navigationszonen
+        greift nichts davon — dann gehören die Klicks den Navigationszonen
         links und rechts.
     -->
     <Grid
@@ -190,9 +124,9 @@
 
             Eine eigene Spalte statt einer Auflage über dem Bild — sonst verdeckte das
             Feld ausgerechnet den Teil, den man gerade beurteilt. Ist es zu, misst die
-            Spalte 0 und das Bild hat wie bisher die ganze Fläche.
+            Spalte 0 und das Bild hat die ganze Fläche.
 
-            Alle bestehenden Elemente stehen ohne Grid.Column und liegen damit weiter in
+            Alle übrigen Elemente stehen ohne Grid.Column und liegen damit in
             Spalte 0 — auch die Klickzonen, die deshalb nicht unter das Feld reichen.
         -->
         <Grid.ColumnDefinitions>
@@ -239,10 +173,10 @@
             RDBTN_BildNachLinks/-Rechts der Normalansicht — das Überspringen bereits
             verschobener Bilder (BildFürLinks) steckt dort drin und gilt hier ebenso.
 
-            Neu ist die Sichtbarkeit: Der Pfeil taucht beim Überfahren der Zone auf und
-            wird blass, sobald in dieser Richtung nichts mehr kommt (CanExecute), genau
-            wie das ausgegraute Icon in der Normalansicht. Vorher war die Zone völlig
-            unsichtbar — man musste wissen, dass sie existiert.
+            Sichtbarkeit: Der Pfeil taucht beim Überfahren der Zone auf und wird blass,
+            sobald in dieser Richtung nichts mehr kommt (CanExecute), genau wie das
+            ausgegraute Icon in der Normalansicht. Eine völlig unsichtbare Zone fände
+            nur, wer weiss, dass sie existiert.
         -->
         <Button
             x:Name="BTN_VollbildLinks"
@@ -942,10 +876,9 @@
             Ruhewert null zurück.
 
             <b>Verhältnis zum Wackeln.</b> Das Wackeln des Bildes heisst „hier ist
-            Schluss" und meint das Ende der Liste. Dass es auch mitten in der Liste
-            auftrat, lag daran, dass ein noch laufender Ladevorgang die Pfeile sperrt —
-            siehe MainWindow.DarfWackeln. Die beiden Meldungen sind jetzt getrennt: Ende
-            der Liste wackelt, Warten dreht sich.
+            Schluss" und meint das Ende der Liste. Ein noch laufender Ladevorgang sperrt
+            die Pfeile aber auch mitten in der Liste (siehe MainWindow.DarfWackeln).
+            Deshalb zwei getrennte Meldungen: Ende der Liste wackelt, Warten dreht sich.
 
             <b>Warum ein Control mit Vorlage</b> und kein Border mit Style: Ein Storyboard
             in einem Style-Trigger darf kein Storyboard.TargetName nennen, und ohne das
@@ -1494,7 +1427,7 @@
                     VerticalScrollBarVisibility="Auto">
                     <ItemsControl
                         x:Name="IC_Bildinfo"
-                        d:ItemsSource="{d:SampleData ItemCount=6}"
+                        d:ItemsSource="{StaticResource BildinfoBeispiel}"
                         ItemsSource="{Binding BildinfoZeilen}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -1503,8 +1436,28 @@
                                     Modellname oder ein Copyright-Vermerk sind länger als
                                     jede Spalte, die neben der Bezeichnung noch bliebe.
                                 -->
-                                <StackPanel Margin="0,0,0,10">
+                                <!--
+                                    Abgesetzt (EXIF): Linie darüber wie bei BRD_Erklärung —
+                                    Angaben, die man dem Bild nicht ansieht, stehen unten für
+                                    sich statt zwischen Maßen und Dateigrösse.
+                                -->
+                                <Border x:Name="BRD_BildinfoZeile">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="BorderThickness" Value="0" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Abgesetzt}" Value="True">
+                                                    <Setter Property="Margin" Value="0,2,0,0" />
+                                                    <Setter Property="Padding" Value="0,8,0,0" />
+                                                    <Setter Property="BorderBrush" Value="#FF303030" />
+                                                    <Setter Property="BorderThickness" Value="0,1,0,0" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                <StackPanel x:Name="STP_BildinfoZeile" Margin="0,0,0,10">
                                     <TextBlock
+                                        x:Name="TXT_BildinfoFeld"
                                         FontSize="10"
                                         Foreground="#FF7A7A7A"
                                         Text="{Binding Feld}"
@@ -1522,11 +1475,13 @@
                                     </TextBlock>
 
                                     <TextBlock
+                                        x:Name="TXT_BildinfoWert"
                                         FontSize="12"
                                         Foreground="#FFE4E4E4"
                                         Text="{Binding Wert}"
                                         TextWrapping="Wrap" />
                                 </StackPanel>
+                                </Border>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -1609,10 +1564,17 @@
                             </Grid>
                         </Button>
 
+                        <!--
+                            d:Height: Im Designer (600 hoch) nähme das Erklärfeld mit 260 fast
+                            die halbe Höhe; die Eigenschaften-Liste darüber scrollte, und der
+                            EXIF-Eintrag ganz unten wäre nicht zu sehen. Der Beispieltext
+                            braucht nur zwei Zeilen.
+                        -->
                         <ScrollViewer
                             x:Name="SCV_Erklärung"
                             Height="260"
                             Margin="0,6,0,0"
+                            d:Height="70"
                             d:Visibility="Visible"
                             HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Auto">

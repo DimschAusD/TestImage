@@ -115,7 +115,7 @@ namespace TestImage.Ansichten
         /// <summary>
         /// Tooltips unterdrücken, solange das Feld sie ersetzt. Gesetzt an der Wurzel,
         /// gebunden an die Sichtbarkeit des Feldinhalts: Ist das Feld zu, erscheinen die
-        /// Tooltips wie bisher.
+        /// Tooltips wieder.
         /// </summary>
         public static readonly DependencyProperty PopupsAusProperty = DependencyProperty.RegisterAttached(
             "PopupsAus", typeof(bool), typeof(Erklärung), new PropertyMetadata(false));

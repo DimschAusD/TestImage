@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:TestImage"
+             xmlns:ansichten="clr-namespace:TestImage.Ansichten"
              xmlns:Converters="clr-namespace:TestImage.Converters"
              xmlns:Converters1="clr-namespace:TestImageViewer.Converters"
              StartupUri="MainWindow.xaml">
@@ -52,6 +53,112 @@
             <Converters:ConverterProzentZuAnteil x:Key="ConverterProzentZuAnteil" />
             <Converters:ConverterTaskleistenZustand x:Key="ConverterTaskleistenZustand" />
             <local:BoolToBrushConverter x:Key="BoolToBrushConverter" />
+
+            <!--
+                Tastenkappen, gemeinsam für das Erklärfeld der Vollbildansicht, die
+                Beschriftung an den Blätterpfeilen und die Tooltips der Normalansicht.
+                „Tasten" zerlegt eine Angabe wie „Shift + ↓" in einzelne Kappen,
+                TastenReihe stellt sie nebeneinander.
+            -->
+            <ansichten:ErklärungTasten x:Key="Tasten" />
+
+            <!--
+                Tastenkappe für eine Taste aus Erklärung.Taste: dunkel gefüllt mit hellerem
+                Rand, wie eine echte Taste. Die Pfeile sind gezeichnet, nicht geschrieben — als
+                Schriftzeichen in 11 pt liess sich der Pfeil nur erahnen. Shift bekommt den
+                Pfeil nach oben und das Wort, alles andere (I, F11) steht als Text darin.
+                Ein einzelnes „+" zwischen zwei Tasten zeigt eine Kombination an.
+            -->
+            <DataTemplate x:Key="DT_Taste">
+                <Border
+                    x:Name="BRD_Kappe"
+                    MinWidth="18"
+                    Height="18"
+                    Margin="4,0,0,0"
+                    Padding="4,0"
+                    Background="#FF2E2E2E"
+                    BorderBrush="#FF6A6A6A"
+                    BorderThickness="1.5"
+                    CornerRadius="3">
+                    <StackPanel
+                        x:Name="STP_Kappe"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Orientation="Horizontal">
+                        <Path
+                            x:Name="PTH_KappePfeil"
+                            Width="10"
+                            Height="10"
+                            VerticalAlignment="Center"
+                            Stroke="White"
+                            StrokeEndLineCap="Round"
+                            StrokeLineJoin="Round"
+                            StrokeStartLineCap="Round"
+                            StrokeThickness="1.6"
+                            Visibility="Collapsed" />
+                        <TextBlock
+                            x:Name="TXT_KappeText"
+                            VerticalAlignment="Center"
+                            FontSize="11"
+                            FontWeight="SemiBold"
+                            Foreground="White"
+                            Text="{Binding}" />
+                    </StackPanel>
+                </Border>
+                <DataTemplate.Triggers>
+                    <DataTrigger Binding="{Binding}" Value="←">
+                        <Setter TargetName="PTH_KappePfeil" Property="Data" Value="M 9,5 L 1,5 M 4.5,1.5 L 1,5 L 4.5,8.5" />
+                        <Setter TargetName="PTH_KappePfeil" Property="Visibility" Value="Visible" />
+                        <Setter TargetName="TXT_KappeText" Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="→">
+                        <Setter TargetName="PTH_KappePfeil" Property="Data" Value="M 1,5 L 9,5 M 5.5,1.5 L 9,5 L 5.5,8.5" />
+                        <Setter TargetName="PTH_KappePfeil" Property="Visibility" Value="Visible" />
+                        <Setter TargetName="TXT_KappeText" Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="↑">
+                        <Setter TargetName="PTH_KappePfeil" Property="Data" Value="M 5,9 L 5,1 M 1.5,4.5 L 5,1 L 8.5,4.5" />
+                        <Setter TargetName="PTH_KappePfeil" Property="Visibility" Value="Visible" />
+                        <Setter TargetName="TXT_KappeText" Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="↓">
+                        <Setter TargetName="PTH_KappePfeil" Property="Data" Value="M 5,1 L 5,9 M 1.5,5.5 L 5,9 L 8.5,5.5" />
+                        <Setter TargetName="PTH_KappePfeil" Property="Visibility" Value="Visible" />
+                        <Setter TargetName="TXT_KappeText" Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding}" Value="Shift">
+                        <Setter TargetName="PTH_KappePfeil" Property="Data" Value="M 5,9.5 L 5,1 M 1.5,4.5 L 5,1 L 8.5,4.5" />
+                        <Setter TargetName="PTH_KappePfeil" Property="Visibility" Value="Visible" />
+                        <Setter TargetName="TXT_KappeText" Property="Margin" Value="4,0,0,0" />
+                        <Setter TargetName="BRD_Kappe" Property="Padding" Value="5,0,6,0" />
+                    </DataTrigger>
+                    <!--
+                        „+" verbindet zwei Tasten zu einer Kombination (Shift + ↓) und ist
+                        selbst keine Taste: ohne Kappe, nur das Zeichen, eng an den Nachbarn.
+                    -->
+                    <DataTrigger Binding="{Binding}" Value="+">
+                        <Setter TargetName="BRD_Kappe" Property="Background" Value="Transparent" />
+                        <Setter TargetName="BRD_Kappe" Property="BorderThickness" Value="0" />
+                        <Setter TargetName="BRD_Kappe" Property="MinWidth" Value="0" />
+                        <Setter TargetName="BRD_Kappe" Property="Padding" Value="0" />
+                        <Setter TargetName="TXT_KappeText" Property="Foreground" Value="#FFB0B0B0" />
+                    </DataTrigger>
+                </DataTemplate.Triggers>
+            </DataTemplate>
+
+            <!--  Kappen einer Angabe nebeneinander: ItemsSource über den Umsetzer „Tasten".  -->
+            <Style x:Key="TastenReihe" TargetType="{x:Type ItemsControl}">
+                <Setter Property="Focusable" Value="False" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="ItemTemplate" Value="{StaticResource DT_Taste}" />
+                <Setter Property="ItemsPanel">
+                    <Setter.Value>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
 
             <!--  Wasserzeichen-Brush (von der Normalansicht genutzt).  -->
             <VisualBrush

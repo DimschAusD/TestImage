@@ -45,9 +45,9 @@ namespace TestImage
         /// nicht geladen ist.
         ///
         /// Gefüllt wird sie von <see cref="MiniaturLader"/>, sobald eine Kachel diese Datei
-        /// zugewiesen bekommt. Vorher band die Leiste über einen Konverter auf
-        /// <see cref="BName"/> — und dekodierte damit im UI-Faden, während man scrollte.
-        /// Die Kachel ist jetzt kurz leer, statt dass die Leiste ruckelt.
+        /// zugewiesen bekommt. Nicht per Konverter auf <see cref="BName"/> binden: Der
+        /// dekodierte im UI-Faden, während man scrollt. Die Kachel ist lieber kurz leer,
+        /// als dass die Leiste ruckelt.
         /// </summary>
         [ObservableProperty]
         public partial System.Windows.Media.ImageSource? Miniatur { get; set; }

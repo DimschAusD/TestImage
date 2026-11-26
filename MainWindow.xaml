@@ -133,14 +133,12 @@
 
 
         <!--
-            HIER STANDEN: STP_IndikatorCluster (Webcam/Mikrofon/Bildschirm),
-            BTN_DublettenAnsicht und BTN_BildmodusToggle.
+            Keine schwebenden Knöpfe hier im MainWindow: Mit Panel.ZIndex über den
+            Ansichten hängen ihre Plätze an ausgerechneten Rändern von rechts, und wird
+            einer breiter, muss man die anderen von Hand nachschieben.
 
-            Alle drei schwebten mit Panel.ZIndex="100" über den Ansichten, und ihre Plätze
-            hingen an ausgerechneten Rändern von rechts: 136, 100 und 64. Wurde einer
-            breiter, musste man die anderen von Hand nachschieben.
-
-            Jetzt gehören sie den Ansichten selbst:
+            Anzeigen (Webcam/Mikrofon/Bildschirm), Bildmodus-Umschalter und
+            Dubletten-Knopf gehören den Ansichten selbst:
 
               Normalansicht    STP_KopfleisteRechts — Anzeigen, Bildmodus, Dubletten
               Vollbildansicht  STP_VollbildWerkzeuge — Anzeigen, Bildmodus (schwebend,
@@ -150,7 +148,7 @@
             Die drei Anzeigen stecken in Ansichten/IndikatorLeiste.xaml und sind damit
             nur einmal geschrieben. Der Bildmodus-Umschalter existiert zweimal, weil er
             in der hellen Kopfleiste und über dem Bild verschieden aussehen muss; beide
-            hängen am selben Command, F11 ist unberührt.
+            hängen am selben Command, ebenso F11.
         -->
 
         <!--<RibbonButton

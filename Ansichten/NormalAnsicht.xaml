@@ -43,8 +43,6 @@
             <!--
                 Die Dicke kommt vom Knopf, damit ein abgeleiteter Style einen
                 Dauerzustand über die Randstärke zeigen kann — siehe SuchleisteKnopf.
-                Der Wert 1 ist derselbe, der vorher fest im Template stand; für alle
-                bisherigen Knöpfe ändert sich dadurch nichts.
             -->
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Template">
@@ -100,17 +98,17 @@
 
         <!--
             „Erw. Suche" — ein Umschalter in der Kopfleiste, sonst ein RibbonKnopf.
-
+            
             Vorher trug er einen eigenen Inline-Style aus der Zeit, als die grauen
             Knöpfe noch über dem Bild schwebten: Rand #33000000, Ecken 5, graues
             Überfahren. Zwischen „Ansicht aktualisieren" (Ecken 6, grünes Überfahren,
             Rand wird doppelt dick) und dem Filterfeld war er damit der einzige, der
             eine andere Sprache sprach.
-
+            
             Der Dauerzustand hängt nicht nur an der Farbe, sondern am doppelt dicken
             Rand — dieselbe Regel wie bei RibbonKnopf. Er sieht damit aus wie ein
             eingerasteter Knopf und nicht wie ein zufällig dunklerer.
-
+            
             Das Überfahren überstimmt ihn: Die Trigger im Template setzen ihre Werte
             über TargetName, und das schlägt jeden Setter von hier.
         -->
@@ -225,7 +223,7 @@
             Die kleinen Info-Kacheln in der Kopfleiste rechts: Dateigrösse, Massstab,
             Abmessungen. Gleiche Machart wie die Karten im Streifen über dem Bild —
             weiss, feiner Rand, abgerundet — nur kleiner.
-
+            
             Die Sichtbarkeit steckt im Style und nicht an den drei Kacheln: Ohne Bild sind
             alle drei Zahlen bedeutungslos, und eine leere Kachel ist schlechter als keine.
         -->
@@ -252,7 +250,7 @@
             Diagnosekachel: dieselbe Kachel, nur zurückgenommen. Fläche und Rahmen
             fallen weg, die Zahl steht in hellem Grau — sie soll neben den echten
             Info-Kacheln nicht mitreden.
-
+            
             Höhe, Ränder und Padding bleiben die der InfoKachel. Beim Überfahren kommen
             Fläche und Rahmen zurück und die Zahl wird dunkler; weil sich dabei nur
             Farben ändern und keine Masse, rückt in der Reihe nichts.
@@ -329,34 +327,33 @@
 
         <!--
             Filterfeld der Kopfleiste.
-
+            
             Vorher eine nackte TextBox: 26 hoch neben 22 hohen Kacheln, scharfkantig
             zwischen lauter gerundeten Nachbarn, blauer Rahmen, Schrift 14 gegen 11 —
             und im gefüllten Zustand ein kräftiges LightGreen, der stärkste Farbfleck
             der ganzen Leiste, ausgerechnet im Dauerzustand beim Arbeiten. Das
             Hover-Grün von BTN_FilterLeeren ging darauf unter.
-
+            
             Jetzt Kachelmasse (Höhe 22, CornerRadius 4, Schrift 11) und vier Zustände:
-
-              leer, ohne Fokus   graue Fläche, Lupe und „Name filtern"
-              leer, mit Fokus    weiss — freies Feld zum Tippen
-              Treffer            helles Grün
-              keine Treffer      helles Rot
-
+            
+            leer, ohne Fokus   graue Fläche, Lupe und „Name filtern"
+            leer, mit Fokus    weiss — freies Feld zum Tippen
+            Treffer            helles Grün
+            keine Treffer      helles Rot
+            
             Der Fokus färbt nur das LEERE Feld weiss. Getippt wird immer im
             fokussierten Feld; ginge Weiss auch über Grün und Rot, bekäme man die
             Rückmeldung nie zu sehen.
-
+            
             Ein ControlTemplate ist nötig, weil eine TextBox kein CornerRadius kennt.
             Der ScrollViewer muss PART_ContentHost heissen, sonst nimmt das Feld keine
             Eingabe an. Sein rechter Rand hält den Text von BTN_FilterLeeren fern, der
             von aussen über das Feld gelegt wird.
-
-            Der Platzhalter liegt im Template statt wie vorher als VisualBrush auf dem
-            Hintergrund: Der Brush war zentriert und stünde neben der Lupe schief, und
-            er belegt die Eigenschaft, die hier die vier Zustände tragen muss. Die
-            Ressource WasserzeichenFilter in App.xaml bleibt stehen, wird von hier aber
-            nicht mehr benutzt.
+            
+            Der Platzhalter liegt im Template, nicht als VisualBrush auf dem
+            Hintergrund: Der Brush ist zentriert und stünde neben der Lupe schief, und
+            er belegte die Eigenschaft, die hier die vier Zustände tragen muss. Die
+            Ressource WasserzeichenFilter in App.xaml wird von hier nicht benutzt.
         -->
         <Style x:Key="Filterfeld" TargetType="{x:Type TextBox}">
             <Setter Property="Height" Value="22" />
@@ -366,7 +363,7 @@
             <Setter Property="SnapsToDevicePixels" Value="True" />
             <!--
                 Kein Tooltip am Tastaturfokus.
-
+                
                 WPF zeigt den Tooltip eines Elements nicht nur bei der Maus, sondern auch,
                 sobald es den Tastaturfokus bekommt — und dieser Tooltip kennt keine
                 Anzeigedauer: Er steht, solange der Fokus steht. Genau das passierte beim
@@ -374,7 +371,7 @@
                 wird durch den Drop wieder aktiv, das Feld holt sich den Fokus zurück — und
                 der Erklärtext blieb quer über der Kopfleiste stehen, während die Maus ganz
                 woanders war.
-
+                
                 Das betrifft nur den Fokus-Weg; beim Überfahren mit der Maus erscheint der
                 Tooltip weiter wie gewohnt.
             -->
@@ -388,10 +385,8 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type TextBox}">
                         <!--
-                            Ecken 6 wie bei den Knöpfen links daneben. Vorher 4 — in
-                            einer Reihe mit RibbonKnopf (6) und dem früheren Inline-Stil
-                            der erweiterten Suche (5) standen drei verschiedene
-                            Rundungen nebeneinander, was die Leiste unruhig machte.
+                            Ecken 6 wie RibbonKnopf links daneben. Alles in dieser Leiste trägt
+                            dieselbe Rundung — verschiedene Rundungen nebeneinander machen sie unruhig.
                         -->
                         <Border
                             x:Name="BRD_Filterfeld"
@@ -591,9 +586,11 @@
         <StackPanel
             x:Name="STP_Statuszeile"
             Grid.Row="3"
+            Grid.RowSpan="2"
             Grid.Column="1"
+            Grid.ColumnSpan="2"
             Margin="5,36,10,0"
-            Orientation="Vertical" Grid.ColumnSpan="2" Grid.RowSpan="2">
+            Orientation="Vertical">
 
             <StackPanel Orientation="Horizontal">
 
@@ -606,9 +603,9 @@
                 <!--
                     Fassung der Anwendung.
                     
-                    Vorher hellblau — auf dem hellgrauen Grund der Statuszeile praktisch
-                    unsichtbar. Jetzt dasselbe Grau wie „Name:" davor: lesbar, aber
-                    zurückhaltend. Ausführlich steht sie in der Tastenhilfe (F1).
+                    Dasselbe Grau wie „Name:" davor: lesbar, aber zurückhaltend. Eine
+                    Farbe wie Hellblau wäre auf dem hellgrauen Grund der Statuszeile
+                    praktisch unsichtbar. Ausführlich steht sie in der Tastenhilfe (F1).
                 -->
                 <TextBlock x:Name="TXT_Version"><Run Text="  " /><Run Text=" " /><Run Foreground="#FF9CA3AF" Text="{Binding Version}" /></TextBlock>
 
@@ -679,10 +676,9 @@
             der Miniaturleiste und ist genauso breit.
             
             Statuszeile, Zeitleiste und Miniaturleiste haben je eine eigene Zeile
-            (ROW_Statuszeile, ROW_Zeitleiste, ROW_Miniaturen). Vorher teilten sich die
-            drei eine Zeile und wurden über ihren unteren Abstand gestapelt — 135 hier,
-            186 dort —, sodass jede Höhenänderung von Hand nachgerechnet werden musste
-            und ein Vergessen die Nachbarn verdeckte.
+            (ROW_Statuszeile, ROW_Zeitleiste, ROW_Miniaturen). Nicht eine gemeinsame
+            Zeile mit Stapelung über den unteren Abstand: Dann müsste jede Höhenänderung
+            von Hand nachgerechnet werden, und ein Vergessen verdeckt die Nachbarn.
             
             Beide Leisten reichen über COL_Inhalt und COL_WerkzeugeRechts, weil rechts
             neben ihnen nichts steht.
@@ -704,11 +700,10 @@
             ToolTip="{Binding ZeitraumText}"
             Visibility="{Binding ZeitleisteVorhanden, Converter={StaticResource CLconverterVisiblityBoolian}}">
             <!--
-                Der Umschalter steht ausserhalb beider Übersichten.
-                
-                Er lag vorher in der groben Leiste – und verschwand damit mitsamt ihr,
-                sobald das Monatsband gewählt war. Da die selbsttätige Wahl bei mehreren
-                Jahren immer das Band nimmt, war er im Regelfall gar nicht zu sehen.
+                Der Umschalter steht ausserhalb beider Übersichten. In einer von ihnen
+                verschwände er mitsamt ihr, sobald die andere gewählt ist — und weil die
+                selbsttätige Wahl bei mehreren Jahren immer das Monatsband nimmt, wäre er
+                im Regelfall gar nicht zu sehen.
             -->
             <Grid x:Name="GRD_ZeitleisteRahmen">
                 <Grid.ColumnDefinitions>
@@ -927,7 +922,7 @@
                                         <!--
                                             Farbe kommt aus dem ViewModel: Grün heisst „hier
                                             liegen Bilder". Leere Monate behalten ihren Sockel,
-                                            aber in Grau — vorher sah eine Reihe leerer Monate
+                                            aber in Grau — in Grün sähe eine Reihe leerer Monate
                                             aus wie viele kleine Treffer.
                                         -->
                                         <Rectangle
@@ -1021,12 +1016,12 @@
                         BorderThickness="0">
                         <Grid>
                             <!--
-                                Bindet auf die Eigenschaft, nicht mehr über einen Konverter
+                                Bindet auf die Eigenschaft, nicht über einen Konverter
                                 auf den Pfad.
                                 
-                                Der Konverter dekodierte im UI-Faden, sobald eine Kachel
-                                sichtbar wurde — bei einem Zug an der Bildlaufleiste also
-                                dutzendfach hintereinander, und bei grossen Dateien stand
+                                Ein Konverter dekodierte im UI-Faden, sobald eine Kachel
+                                sichtbar wird — bei einem Zug an der Bildlaufleiste also
+                                dutzendfach hintereinander, und bei grossen Dateien stünde
                                 dabei die Oberfläche. Miniatur wird von MiniaturLader im
                                 Hintergrund gefüllt; die Kachel ist dafür kurz leer.
                                 
@@ -1180,7 +1175,7 @@
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="{x:Type ListBoxItem}">
-                                <!--  Default-Hintergrund JE ITEM: kommt jetzt über die Eigenschaft, siehe Setter oben  -->
+                                <!--  Default-Hintergrund JE ITEM: kommt über die Eigenschaft, siehe Setter oben  -->
                                 <Border
                                     x:Name="Bd"
                                     Background="{TemplateBinding Background}"
@@ -1310,10 +1305,9 @@
             <Border.Style>
                 <Style TargetType="{x:Type Border}">
                     <!--
-                        Vorher 45 links und rechts. Das war der Versuch, Platz für die
-                        Werkzeuge zu lassen — die aber 88 breit sind und deshalb 43 Pixel
-                        weit über dem Bild lagen. Jetzt haben sie eigene Spalten, und hier
-                        steht nur noch der Abstand zur Nachbarspalte.
+                        Nur der Abstand zur Nachbarspalte. Die Werkzeuge haben eigene
+                        Spalten; ein Rand als Platzhalter für sie reicht nicht, sie sind
+                        breiter und lägen dann über dem Bild.
                     -->
                     <Setter Property="Margin" Value="5,2,5,4" />
                     <Setter Property="Padding" Value="4" />
@@ -1394,7 +1388,7 @@
                     verrät, wie Bilder hereinkommen — einen Öffnen-Dialog gibt es nicht, nur
                     das Ziehen aus dem Explorer. Dasselbe Symbol wie das Drop-Overlay, damit
                     beim ersten Ziehen der Wiedererkennungswert da ist.
-
+                    
                     Verschwindet, sobald die Liste etwas enthält, und liegt unter dem
                     Drop-Overlay. IsHitTestVisible="False": Der Hinweis darf das Ziehen auf
                     die Fläche unter ihm nicht abfangen.
@@ -1480,8 +1474,8 @@
 
                     <b>Warum auch hier.</b> Die Kopfleiste zeigt nur, was zählbar
                     fortschreitet und abbrechbar ist. Das Einlesen eines abgelegten
-                    Ordners ist beides nicht und blieb deshalb unsichtbar — nach dem
-                    Loslassen stand ein bis zwei Sekunden das alte Bild da. Der Ring
+                    Ordners ist beides nicht und bliebe dort unsichtbar — nach dem
+                    Loslassen stünde ein bis zwei Sekunden das vorige Bild da. Der Ring
                     hängt an WartenLäuft und deckt damit beides ab: das Einlesen nach
                     einem Drop und das Laden des einzelnen Bildes.
 
@@ -1509,14 +1503,14 @@
                                 x:Name="BRD_WarteFläche"
                                 Width="62"
                                 Height="30"
+                                d:Opacity="1"
+                                d:Visibility="Visible"
                                 Background="#99000000"
                                 BorderBrush="#33FFFFFF"
                                 BorderThickness="1"
                                 CornerRadius="15"
                                 Opacity="0"
-                                Visibility="Collapsed"
-                                d:Opacity="1"
-                                d:Visibility="Visible">
+                                Visibility="Collapsed">
 
                                 <!--
                                     Der frühere drehende Ring, abgelöst durch die Schlange
@@ -1742,41 +1736,140 @@
                                                 -->
 
                                                 <!--  Drei Punkte: Runde 1,2 s, Versatz je Punkt 0,2 s  -->
-                                                <DoubleAnimationUsingKeyFrames BeginTime="0:0:0" RepeatBehavior="Forever" Storyboard.TargetName="ELL_WartePunkt0" Storyboard.TargetProperty="Opacity" Duration="0:0:1.2">
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.3" />
+                                                <DoubleAnimationUsingKeyFrames
+                                                    BeginTime="0:0:0"
+                                                    RepeatBehavior="Forever"
+                                                    Storyboard.TargetName="ELL_WartePunkt0"
+                                                    Storyboard.TargetProperty="Opacity"
+                                                    Duration="0:0:1.2">
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.3"
+                                                        Value="1" />
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.6"
+                                                        Value="0.3" />
                                                 </DoubleAnimationUsingKeyFrames>
-                                                <DoubleAnimationUsingKeyFrames BeginTime="0:0:0" RepeatBehavior="Forever" Storyboard.TargetName="STF_WartePunkt0" Storyboard.TargetProperty="ScaleX" Duration="0:0:1.2">
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.75" />
+                                                <DoubleAnimationUsingKeyFrames
+                                                    BeginTime="0:0:0"
+                                                    RepeatBehavior="Forever"
+                                                    Storyboard.TargetName="STF_WartePunkt0"
+                                                    Storyboard.TargetProperty="ScaleX"
+                                                    Duration="0:0:1.2">
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.3"
+                                                        Value="1" />
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.6"
+                                                        Value="0.75" />
                                                 </DoubleAnimationUsingKeyFrames>
-                                                <DoubleAnimationUsingKeyFrames BeginTime="0:0:0" RepeatBehavior="Forever" Storyboard.TargetName="STF_WartePunkt0" Storyboard.TargetProperty="ScaleY" Duration="0:0:1.2">
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.75" />
+                                                <DoubleAnimationUsingKeyFrames
+                                                    BeginTime="0:0:0"
+                                                    RepeatBehavior="Forever"
+                                                    Storyboard.TargetName="STF_WartePunkt0"
+                                                    Storyboard.TargetProperty="ScaleY"
+                                                    Duration="0:0:1.2">
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.3"
+                                                        Value="1" />
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.6"
+                                                        Value="0.75" />
                                                 </DoubleAnimationUsingKeyFrames>
-                                                <DoubleAnimationUsingKeyFrames BeginTime="0:0:0.2" RepeatBehavior="Forever" Storyboard.TargetName="ELL_WartePunkt1" Storyboard.TargetProperty="Opacity" Duration="0:0:1.2">
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.3" />
+                                                <DoubleAnimationUsingKeyFrames
+                                                    BeginTime="0:0:0.2"
+                                                    RepeatBehavior="Forever"
+                                                    Storyboard.TargetName="ELL_WartePunkt1"
+                                                    Storyboard.TargetProperty="Opacity"
+                                                    Duration="0:0:1.2">
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.3"
+                                                        Value="1" />
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.6"
+                                                        Value="0.3" />
                                                 </DoubleAnimationUsingKeyFrames>
-                                                <DoubleAnimationUsingKeyFrames BeginTime="0:0:0.2" RepeatBehavior="Forever" Storyboard.TargetName="STF_WartePunkt1" Storyboard.TargetProperty="ScaleX" Duration="0:0:1.2">
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.75" />
+                                                <DoubleAnimationUsingKeyFrames
+                                                    BeginTime="0:0:0.2"
+                                                    RepeatBehavior="Forever"
+                                                    Storyboard.TargetName="STF_WartePunkt1"
+                                                    Storyboard.TargetProperty="ScaleX"
+                                                    Duration="0:0:1.2">
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.3"
+                                                        Value="1" />
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.6"
+                                                        Value="0.75" />
                                                 </DoubleAnimationUsingKeyFrames>
-                                                <DoubleAnimationUsingKeyFrames BeginTime="0:0:0.2" RepeatBehavior="Forever" Storyboard.TargetName="STF_WartePunkt1" Storyboard.TargetProperty="ScaleY" Duration="0:0:1.2">
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.75" />
+                                                <DoubleAnimationUsingKeyFrames
+                                                    BeginTime="0:0:0.2"
+                                                    RepeatBehavior="Forever"
+                                                    Storyboard.TargetName="STF_WartePunkt1"
+                                                    Storyboard.TargetProperty="ScaleY"
+                                                    Duration="0:0:1.2">
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.3"
+                                                        Value="1" />
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.6"
+                                                        Value="0.75" />
                                                 </DoubleAnimationUsingKeyFrames>
-                                                <DoubleAnimationUsingKeyFrames BeginTime="0:0:0.4" RepeatBehavior="Forever" Storyboard.TargetName="ELL_WartePunkt2" Storyboard.TargetProperty="Opacity" Duration="0:0:1.2">
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.3" />
+                                                <DoubleAnimationUsingKeyFrames
+                                                    BeginTime="0:0:0.4"
+                                                    RepeatBehavior="Forever"
+                                                    Storyboard.TargetName="ELL_WartePunkt2"
+                                                    Storyboard.TargetProperty="Opacity"
+                                                    Duration="0:0:1.2">
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.3"
+                                                        Value="1" />
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.6"
+                                                        Value="0.3" />
                                                 </DoubleAnimationUsingKeyFrames>
-                                                <DoubleAnimationUsingKeyFrames BeginTime="0:0:0.4" RepeatBehavior="Forever" Storyboard.TargetName="STF_WartePunkt2" Storyboard.TargetProperty="ScaleX" Duration="0:0:1.2">
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.75" />
+                                                <DoubleAnimationUsingKeyFrames
+                                                    BeginTime="0:0:0.4"
+                                                    RepeatBehavior="Forever"
+                                                    Storyboard.TargetName="STF_WartePunkt2"
+                                                    Storyboard.TargetProperty="ScaleX"
+                                                    Duration="0:0:1.2">
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.3"
+                                                        Value="1" />
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.6"
+                                                        Value="0.75" />
                                                 </DoubleAnimationUsingKeyFrames>
-                                                <DoubleAnimationUsingKeyFrames BeginTime="0:0:0.4" RepeatBehavior="Forever" Storyboard.TargetName="STF_WartePunkt2" Storyboard.TargetProperty="ScaleY" Duration="0:0:1.2">
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.3" KeySpline="0.45,0 0.55,1" Value="1" />
-                                                    <SplineDoubleKeyFrame KeyTime="0:0:0.6" KeySpline="0.45,0 0.55,1" Value="0.75" />
+                                                <DoubleAnimationUsingKeyFrames
+                                                    BeginTime="0:0:0.4"
+                                                    RepeatBehavior="Forever"
+                                                    Storyboard.TargetName="STF_WartePunkt2"
+                                                    Storyboard.TargetProperty="ScaleY"
+                                                    Duration="0:0:1.2">
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.3"
+                                                        Value="1" />
+                                                    <SplineDoubleKeyFrame
+                                                        KeySpline="0.45,0 0.55,1"
+                                                        KeyTime="0:0:0.6"
+                                                        Value="0.75" />
                                                 </DoubleAnimationUsingKeyFrames>
                                             </Storyboard>
                                         </BeginStoryboard>
@@ -1849,9 +1942,8 @@
             Der Streifen über dem Bild. Links der laufende Vorgang, rechts die Anzeigeart.
             
             Zwei Spalten statt beider Elemente in einer Zelle mit „links" und „rechts":
-            Genau die Bauart hatte die Ansicht vorher, und sie überdeckt lautlos, sobald
-            der Platz knapp wird. Hier schrumpft stattdessen die Sternspalte, wenn die
-            Kontur-Karte aufklappt.
+            Diese Bauart überdeckt lautlos, sobald der Platz knapp wird. Hier schrumpft
+            stattdessen die Sternspalte, wenn die Kontur-Karte aufklappt.
             
             Die Zeile ist rund 36 Punkte hoch und bleibt es — beide Stücke wachsen nur
             seitlich. Das Bild behält seine Höhe.
@@ -2045,26 +2137,25 @@
 
                         <!--
                             Aufklappende Beschriftung wie bei BTN_BilderAktualisieren.
-
+                            
                             Animiert wird die BREITE dieses TextBlocks, nicht die des
                             Knopfes: Der Knopf misst sich am Inhalt und wächst von selbst
-                            mit. Deshalb ist am Knopf auch die feste Breite 44 entfallen —
-                            eingeklappt messen 10 + 22 + 10 + zweimal 1 Rand wieder genau
-                            die 44 wie vorher.
-
+                            mit. Deshalb keine feste Breite am Knopf — eingeklappt misst er
+                            10 + 22 + 10 + zweimal 1 Rand = 44.
+                            
                             Der Knopf steht in der Auto-Spalte COL_StreifenHoch; beim
                             Aufklappen schrumpft die Sternspalte mit dem Ordnerpfad, so wie
                             es die Kontur-Karte daneben schon macht.
-
+                            
                             Zielbreite 95 ist gemessen: „Ablage verlassen" misst in Segoe
                             UI bei Grösse 12 genau 88,9 DIP, dazu 6 links. Rechts kommt
                             kein Padding dazu — dort liegen schon die 10 Innenabstand des
                             Knopfes. Auf Auto lässt sich nicht animieren, deshalb die Zahl.
                             Wird der Text geändert, muss sie mitgeändert werden.
-
+                            
                             FontWeight ausdrücklich Normal: Der Knopf selbst steht auf
-                            Bold, das galt seinem früheren Textinhalt.
-
+                            Bold und vererbte es sonst an die Beschriftung.
+                            
                             Der MultiDataTrigger prüft IsEnabled mit — dieser Knopf ist die
                             meiste Zeit gesperrt und darf sich dann nicht aufklappen und
                             Tatendrang vortäuschen.
@@ -2142,9 +2233,9 @@
                     ToolTip="Ordner der Anwendung im Explorer öffnen">
                     <StackPanel x:Name="STP_OrdnerÖffnen" Orientation="Horizontal">
                         <!--
-                            Feste 32 statt Auto: Eingeklappt soll der Knopf genau die 34
-                            messen wie vorher (32 + zweimal 1 Rand). Deshalb ist am Knopf
-                            die feste Breite 34 entfallen — er misst sich jetzt am Inhalt.
+                            Feste 32 statt Auto: Eingeklappt misst der Knopf genau 34
+                            (32 + zweimal 1 Rand). Er selbst trägt keine feste Breite und
+                            misst sich am Inhalt.
                         -->
                         <Grid x:Name="GRD_OrdnerÖffnen" Width="32">
                             <Image
@@ -2166,16 +2257,16 @@
 
                         <!--
                             Aufklappende Beschriftung wie bei BTN_BilderAktualisieren.
-
+                            
                             „Anwendungsordner" und nicht bloss „Ordner": Daneben steht der
                             Ordnerpfad des gezeigten Bildes, und genau der ist hier nicht
                             gemeint.
-
+                            
                             Zielbreite 157 ist gemessen: „Anwendungsordner öffnen" misst in
                             Segoe UI bei Grösse 12 genau 142,3 DIP, dazu 6 links und 8
                             rechts. Auf Auto lässt sich nicht animieren, deshalb die Zahl.
                             Wird der Text geändert, muss sie mitgeändert werden.
-
+                            
                             Der Abstand steckt im Padding, nicht im Margin — ein Margin
                             würde auch bei Breite 0 seine Punkte behalten und den
                             eingeklappten Knopf aufblähen.
@@ -2205,7 +2296,7 @@
                                                 Überstreichen auf. Verzögern statt verlangsamen —
                                                 wer wirklich darauf zeigt, soll nicht zusätzlich
                                                 dem Aufklappen zusehen müssen.
-
+                                                
                                                 Verlässt die Maus den Knopf vor Ablauf, ersetzt die
                                                 ExitAction dieses Storyboard (SnapshotAndReplace),
                                                 der wartende Start fällt also weg.
@@ -2292,14 +2383,11 @@
                 bleibt deshalb sichtbar, wenn man das Fenster zumacht.
                 
                 Die Werte kommen aus der Fassade in AufgabeViewModel.LaufendeAufgabe.cs,
-                nicht von einem einzelnen Vorgang. Der frühere zweite Balken über der
-                Miniaturleiste (GRD_PruefFortschritt) ist dafür entfallen; sein
-                Abbrechen-Knopf hatte ohnehin kein Command.
+                nicht von einem einzelnen Vorgang. Einen zweiten Balken je Vorgang gibt
+                es nicht.
                 
                 Dass hier immer nur ein Vorgang stehen kann, sichern die CanExecute-
                 Sperren der schweren Befehle — sonst liefe einer davon unsichtbar weiter.
-                
-                Stand vorher in STP_KopfleisteLinks.
             -->
             <Border
                 x:Name="BRD_AufgabeFortschritt"
@@ -2322,18 +2410,18 @@
                     Sichtbarkeit über den Style statt über eine Visibility-Bindung: Nur so
                     lässt sich das Verschwinden weich machen. Eine Bindung setzt Collapsed
                     hart in dem Moment, in dem AufgabeLäuft umfällt.
-
+                    
                     Beim Start hart einblenden (0,15 s), beim Ende über 0,8 s ausblenden
                     und erst danach zusammenklappen. Die beiden Zeiten müssen gleich
                     bleiben — klappt es früher zu, bricht das Verblassen mittendrin ab.
                     Ohne das abschliessende Collapsed
                     bliebe die Karte unsichtbar, aber platzhaltend stehen und würde den
                     Ordnerpfad daneben weiter kurz halten.
-
+                    
                     Die Grundwerte des Style sind Collapsed UND Opacity 0. Für den Designer
                     braucht es deshalb beide d:-Angaben — mit d:Visibility allein stünde
                     die Karte zwar da, aber vollständig durchsichtig.
-
+                    
                     ACHTUNG, das ist reine Kosmetik: Text und Balken hängen an Bindungen
                     und sind sofort leer beziehungsweise auf null. Die Karte verblasst also
                     bereits ohne Inhalt. Wer die Schlussmeldung LESEN können soll, braucht
@@ -2780,7 +2868,164 @@
                 BorderBrush="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
                 BorderThickness="2,2,2,2"
                 CornerRadius="2,2,2,2"
+                ToolTipService.InitialShowDelay="2000"
+                ToolTipService.ShowDuration="30000"
                 Visibility="{Binding IsImageMaximiert, Converter={StaticResource ConverterVisiblityBoolianInvertiert}}">
+                <!--
+                    Eigener Tooltip statt RibbonToolTip: dunkel wie das Erklärfeld der
+                    Vollbildansicht, weil die Maussymbole hell gezeichnet sind, und mit
+                    denselben Tastenkappen. Er hängt am ganzen Feld, steht darunter und
+                    erscheint erst nach 2 s Verweilen — der Knopf wird beim Aussortieren schnell
+                    hintereinander geklickt und darf weder verdeckt noch gestört werden.
+                -->
+                <Border.ToolTip>
+                    <ToolTip
+                        x:Name="TTP_KeinFav"
+                        Padding="0"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        HasDropShadow="True"
+                        Placement="Bottom"
+                        VerticalOffset="4">
+                        <Border
+                            x:Name="BRD_KeinFavTipp"
+                            Padding="12,10,12,12"
+                            Background="#FF1E1E1E"
+                            BorderBrush="#FF3C3C3C"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            TextElement.FontSize="12"
+                            TextElement.Foreground="#FFE4E4E4">
+                            <Grid x:Name="GRD_KeinFavTipp">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition x:Name="COL_KeinFavTippMaus" Width="Auto" />
+                                    <ColumnDefinition x:Name="COL_KeinFavTippText" Width="*" />
+                                    <ColumnDefinition x:Name="COL_KeinFavTippTasten" Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition x:Name="ROW_KeinFavTippTitel" Height="Auto" />
+                                    <RowDefinition x:Name="ROW_KeinFavTippKlick" Height="Auto" />
+                                    <RowDefinition x:Name="ROW_KeinFavTippLinie" Height="Auto" />
+                                    <RowDefinition x:Name="ROW_KeinFavTippMenü" Height="Auto" />
+                                    <RowDefinition x:Name="ROW_KeinFavTippAlle" Height="Auto" />
+                                    <RowDefinition x:Name="ROW_KeinFavTippKIFehler" Height="Auto" />
+                                    <RowDefinition x:Name="ROW_KeinFavTippBesonders" Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock
+                                    x:Name="TXT_KeinFavTippTitel"
+                                    Grid.ColumnSpan="3"
+                                    Margin="0,0,0,8"
+                                    FontSize="13"
+                                    FontWeight="SemiBold"
+                                    Foreground="White"
+                                    Text="Kein Fav" />
+
+                                <!--  Klick: die tägliche Aufgabe  -->
+                                <Image
+                                    x:Name="IMG_KeinFavTippMausLinks"
+                                    Grid.Row="1"
+                                    Width="16"
+                                    Height="16"
+                                    Margin="0,0,8,0"
+                                    VerticalAlignment="Center"
+                                    Source="{StaticResource di_MausLinks}" />
+                                <TextBlock
+                                    x:Name="TXT_KeinFavTippKlick"
+                                    Grid.Row="1"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Text="Gewähltes Bild nach „Kein Fav“ verschieben" />
+                                <ItemsControl
+                                    x:Name="IC_KeinFavTippTasteKlick"
+                                    Grid.Row="1"
+                                    Grid.Column="2"
+                                    Margin="12,0,0,0"
+                                    ItemsSource="{Binding Source='↓', Converter={StaticResource Tasten}}"
+                                    Style="{StaticResource TastenReihe}" />
+
+                                <Border
+                                    x:Name="BRD_KeinFavTippLinie"
+                                    Grid.Row="2"
+                                    Grid.ColumnSpan="3"
+                                    Height="1"
+                                    Margin="0,10,0,10"
+                                    Background="#FF3C3C3C" />
+
+                                <!--  Rechtsklick: die seltenen Wege aus dem Kontextmenü  -->
+                                <Image
+                                    x:Name="IMG_KeinFavTippMausRechts"
+                                    Grid.Row="3"
+                                    Width="16"
+                                    Height="16"
+                                    Margin="0,0,8,0"
+                                    VerticalAlignment="Center"
+                                    Source="{StaticResource di_MausRechts}" />
+                                <TextBlock
+                                    x:Name="TXT_KeinFavTippMenü"
+                                    Grid.Row="3"
+                                    Grid.Column="1"
+                                    Grid.ColumnSpan="2"
+                                    VerticalAlignment="Center"
+                                    Foreground="#FFA0A0A0"
+                                    Text="Rechtsklick auf den Knopf öffnet:" />
+
+                                <TextBlock
+                                    x:Name="TXT_KeinFavTippAlle"
+                                    Grid.Row="4"
+                                    Grid.Column="1"
+                                    Margin="0,6,0,0"
+                                    VerticalAlignment="Center"
+                                    Text="Alle Bilder nach „Kein Fav“ verschieben" />
+
+                                <TextBlock
+                                    x:Name="TXT_KeinFavTippKIFehler"
+                                    Grid.Row="5"
+                                    Grid.Column="1"
+                                    Margin="0,6,0,0"
+                                    VerticalAlignment="Center"
+                                    Text="Nach „KI Fehler“ verschieben" />
+                                <ItemsControl
+                                    x:Name="IC_KeinFavTippTasteKIFehler"
+                                    Grid.Row="5"
+                                    Grid.Column="2"
+                                    Margin="12,6,0,0"
+                                    ItemsSource="{Binding Source='K', Converter={StaticResource Tasten}}"
+                                    Style="{StaticResource TastenReihe}" />
+
+                                <TextBlock
+                                    x:Name="TXT_KeinFavTippBesonders"
+                                    Grid.Row="6"
+                                    Grid.Column="1"
+                                    Margin="0,6,0,0"
+                                    VerticalAlignment="Center"
+                                    Text="Nach „Besonders“ verschieben" />
+                                <StackPanel
+                                    x:Name="STP_KeinFavTippTastenBesonders"
+                                    Grid.Row="6"
+                                    Grid.Column="2"
+                                    Margin="12,6,0,0"
+                                    Orientation="Horizontal">
+                                    <ItemsControl
+                                        x:Name="IC_KeinFavTippTasteB"
+                                        ItemsSource="{Binding Source='B', Converter={StaticResource Tasten}}"
+                                        Style="{StaticResource TastenReihe}" />
+                                    <TextBlock
+                                        x:Name="TXT_KeinFavTippOder"
+                                        Margin="6,0,2,0"
+                                        VerticalAlignment="Center"
+                                        FontSize="11"
+                                        Foreground="#FFA0A0A0"
+                                        Text="oder" />
+                                    <ItemsControl
+                                        x:Name="IC_KeinFavTippTasteShiftRunter"
+                                        ItemsSource="{Binding Source='Shift + ↓', Converter={StaticResource Tasten}}"
+                                        Style="{StaticResource TastenReihe}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </ToolTip>
+                </Border.ToolTip>
                 <StackPanel
                     Width="70"
                     Height="auto"
@@ -2833,9 +3078,6 @@
                                     Command="{Binding CommandExecuteAlleBilderInsKeinFavVerschiebenCommand, Mode=OneWay}"
                                     Header="Alle Verschieben"
                                     ToolTip="Dateien werden kopiert, dann gelöscht, Ab und zu Fehler beim Löschen der Datei" />
-                                <!--<MenuItem Header="Aktion 2" />
-                                <Separator/>
-                                <MenuItem Header="Einstellungen" />-->
 
                                 <!--  Gegenstück zur Taste K  -->
                                 <MenuItem
@@ -2891,6 +3133,7 @@
                         LargeImageSource="{StaticResource di_Abbrechen}"
                         MouseOverBackground="#FFB7F393"
                         PressedBackground="#FFCACFFE"
+                        ToolTip="Verschieben aller Bilder abbrechen"
                         Visibility="{Binding CommandExecuteAlleBilderInsKeinFavVerschiebenCommand.IsRunning, Converter={StaticResource CLconverterVisiblityBoolian}, Mode=OneWay}" />
                     <ProgressBar
                         Width="60"
@@ -2923,19 +3166,20 @@
 
             <!--
                 Die drei Angaben zum angezeigten Bild: Dateigrösse, Anzeige-Massstab,
-                Abmessungen. Vorher drei nackte TextBlöcke mit grauem Hintergrund, ohne
-                Innenabstand und ohne Erklärung — die Zahlen standen für sich und man
-                musste wissen, welche welche ist.
-
-                Jetzt Kacheln in derselben Machart wie BRD_MeldungKarte und
-                BRD_AufgabeFortschritt, jede mit einem Tooltip. Der Style InfoKachel
+                Abmessungen. Kacheln in derselben Machart wie BRD_MeldungKarte und
+                BRD_AufgabeFortschritt, jede mit einem Tooltip — blosse Zahlen sagen
+                nicht, welche welche ist. Der Style InfoKachel
                 blendet sie alle über HatBild aus, wenn kein Bild da ist.
             -->
             <!--
                 d:Visibility: Der Style blendet die Kacheln ohne Bild aus, und im Entwurf
                 gibt es keins — ohne die Angabe wären sie dort nie zu sehen.
             -->
-            <Border x:Name="BRD_Dateigroesse" Style="{StaticResource InfoKachel}" ToolTip="Dateigrösse des angezeigten Bildes" d:Visibility="Visible">
+            <Border
+                x:Name="BRD_Dateigroesse"
+                d:Visibility="Visible"
+                Style="{StaticResource InfoKachel}"
+                ToolTip="Dateigrösse des angezeigten Bildes">
                 <TextBlock
                     x:Name="TXT_Dateigroesse"
                     d:Text="2,4 MB"
@@ -2943,32 +3187,30 @@
                     Text="{Binding SelectedBildchen.BName, Converter={StaticResource CLconverterStringZuMB}}" />
             </Border>
 
-            <Border x:Name="BRD_Bildmassstab" Style="{StaticResource InfoKachel}" ToolTip="Anzeige-Massstab: Wie gross das Bild gerade dargestellt wird, gemessen an der Bilddatei. 100 % heisst ein Bildpunkt der Datei je Bildschirmpunkt." d:Visibility="Visible">
+            <Border
+                x:Name="BRD_Bildmassstab"
+                d:Visibility="Visible"
+                Style="{StaticResource InfoKachel}"
+                ToolTip="Anzeige-Massstab: Wie gross das Bild gerade dargestellt wird, gemessen an der Bilddatei. 100 % heisst ein Bildpunkt der Datei je Bildschirmpunkt.">
                 <TextBlock
                     x:Name="TXT_Bildmassstab"
                     d:Text="42 %"
                     Style="{StaticResource InfoKachelText}" />
             </Border>
 
-            <Border x:Name="BRD_BildAbmessungen" Style="{StaticResource InfoKachel}" ToolTip="Abmessungen der Bilddatei in Bildpunkten" d:Visibility="Visible">
+            <Border
+                x:Name="BRD_BildAbmessungen"
+                d:Visibility="Visible"
+                Style="{StaticResource InfoKachel}"
+                ToolTip="Abmessungen der Bilddatei in Bildpunkten">
                 <TextBlock x:Name="TXT_BildAbmessungen" Style="{StaticResource InfoKachelText}"><Run d:Text="3000" Text="{Binding OriginalImageWidth, Mode=OneWay, StringFormat=\{0:D\}}" /><Run Text=" × " /><Run d:Text="2000" Text="{Binding OriginalImageHeight, Mode=OneWay, StringFormat=\{0:D\}}" /></TextBlock>
             </Border>
 
 
             <!--
-                HIER STANDEN GRD_Filterfeld (mit TXB_DateinameFiltern und BTN_FilterLeeren)
-                UND BRD_InnerZaehler.
-
-                Beide sitzen jetzt am rechten Ende von STP_KopfleisteLinks. Sie gehören
-                nicht zu den Angaben über das angezeigte Bild, sondern zum Umgang mit der
-                Liste — dort, wo auch „Bilder neu einlesen" und die Bildersuche stehen.
-            -->
-
-            <!--
-                Aufnahme-Anzeigen und die beiden Ansichts-Knöpfe. Sie lagen bis hierher im
-                MainWindow und schwebten mit ausgerechneten Rändern (136, 100, 64 von
-                rechts) über allem. Jetzt stehen sie in der Reihe und halten ihren Abstand
-                selbst; die Reihenfolge ist dieselbe wie vorher.
+                Aufnahme-Anzeigen und Ansichts-Knöpfe stehen in der Reihe und halten ihren
+                Abstand selbst. Nicht über allem schweben lassen: Feste Ränder von rechts
+                (136, 100, 64) mussten bei jedem neuen Knopf nachgerechnet werden.
             -->
             <ansichten:IndikatorLeiste
                 x:Name="CTL_Indikatoren"
@@ -2993,8 +3235,8 @@
 
         </StackPanel>
         <!--
-            Werkzeugspalte links. Prüf-Schalter, Prüf-Ampel, darunter die dehnbare Zeile
-            mit Blätterfläche und Farbsignatur nebeneinander.
+            Werkzeugspalte links. Prüf-Schalter, Prüf-Ampel mit Farbsignatur daneben,
+            darunter die dehnbare Zeile mit der Blätterfläche.
             
             Die Ampel ist mit 180 Punkten das höchste Stück der Ansicht. Genau deshalb
             steckt sie hier und nicht in einer Zeile des Wurzelrasters — dort hätte sie
@@ -3010,10 +3252,11 @@
                     x:Name="ROW_LinksPrüfSchalter"
                     Height="Auto"
                     MinHeight="22" />
+                <!--  180 für STP_PrüfAmpel plus 10 Abstand zur Blätterfläche  -->
                 <RowDefinition
                     x:Name="ROW_LinksAmpel"
                     Height="Auto"
-                    MinHeight="172" />
+                    MinHeight="190" />
                 <RowDefinition x:Name="ROW_LinksBlättern" />
 
                 <!--
@@ -3026,22 +3269,23 @@
 
             <!--
                 Schaltet die Prüfungen ein, deren Ergebnis STP_PrüfAmpel darunter anzeigt.
-
+                
                 Als Karte gefasst, damit Schalter, Ampel und Farbsignatur als ein Block zu
-                lesen sind: Der Schalter stand vorher rahmenlos über den beiden und wirkte
-                wie ein einzelnes Kästchen irgendwo am Rand. Rahmen, Stärke und Rundung sind
+                lesen sind. Rahmenlos wirkt der Schalter wie ein einzelnes Kästchen irgendwo
+                am Rand. Rahmen, Stärke und Rundung sind
                 bewusst dieselben wie bei BRD_PrüfAmpel — die drei Teile gehören derselben
                 Familie an, statt jedes für sich zu sprechen.
-
-                Breite 71 = von 10 bis 81 Punkten, also genau über Ampel (10 bis 62) und
-                Farbsignatur (67 bis 81). Die Spalte wird dadurch nicht breiter, denn ihr
-                rechter Rand liegt mit der Signatur ohnehin schon bei 81. Innenabstand knapp
-                gehalten: Er geht in die Höhe der Spalte ein, und die Ampel ist bereits das
-                höchste Stück der Ansicht.
+                
+                Breite 78 = von 10 bis 88 Punkten, also genau über Ampel (10 bis 62) und
+                Farbsignatur (66 bis 88) — und so breit wie die Ablage „In die Liste" unten
+                in derselben Spalte und die Karten der rechten Werkzeugspalte. Die Spalte
+                wird dadurch nicht breiter, ihr breitestes Stück ist der Knopf „Kacheln".
+                Innenabstand knapp gehalten: Er geht in die Höhe der Spalte ein, und die
+                Ampel ist bereits das höchste Stück der Ansicht.
             -->
             <Border
                 x:Name="BRD_PrüfKarte"
-                Width="71"
+                Width="78"
                 Margin="10,0,0,2"
                 Padding="3,2,3,2"
                 HorizontalAlignment="Left"
@@ -3107,26 +3351,31 @@
                 </Image>
             </Grid>
             <!--
-                Prüf-Ampel: sechs Felder zum Bildzustand, je Feld eine Prüfung aus dem
+                Prüf-Ampel: zwölf Felder zum Bildzustand, je Feld eine Prüfung aus dem
                 ViewModel. Grün = in Ordnung, Rot = auffällig, Grau = noch nicht geprüft
-                (der Zustand bei null). Darunter der Fortschritt des Bildladens.
+                (der Zustand bei null). Darunter der Fortschritt des Bildladens und der
+                Massstab-Knopf.
+                
+                Feste Höhe, damit nichts springt, wenn der Fortschrittsbalken ein- und
+                ausblendet: Ampel 140 (6 Reihen à 22 + Rand) + Balken 10 + Knopf 30 = 180.
+                Mit 162 war der Knopf unten abgeschnitten, seit die EXIF-Reihe dazukam.
             -->
             <StackPanel
                 x:Name="STP_PrüfAmpel"
                 Grid.Row="1"
                 Width="52"
-                Height="162"
-                d:Background="Wheat"
+                Height="180"
                 Margin="10,0,0,0"
                 HorizontalAlignment="Left"
                 VerticalAlignment="Top"
+                d:Background="Wheat"
                 Orientation="Vertical">
                 <Border
                     x:Name="BRD_PrüfAmpel"
                     Height="auto"
+                    Padding="2,2,2,2"
                     d:BorderBrush="Blue"
                     d:BorderThickness="1"
-                    Padding="2,2,2,2"
                     BorderBrush="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
                     BorderThickness="2,2,2,2"
                     CornerRadius="2,2,2,2"
@@ -3185,7 +3434,7 @@
                                         Margin="0,0,0,8"
                                         FontSize="11"
                                         Foreground="#555555"
-                                        Text="Obere zwei Reihen – ist die Datei heil: beschädigt, Dateikopf gegen Endung, Bildrahmen vorhanden, Download unvollständig, 0 Byte, erkanntes Format."
+                                        Text="Obere vier Reihen – ist die Datei heil: beschädigt, Dateikopf gegen Endung, Bildrahmen vorhanden, Download unvollständig, 0 Byte, erkanntes Format, dazu Ausrichtung (A) und Masse (M) laut EXIF."
                                         TextWrapping="Wrap" />
 
                                     <TextBlock
@@ -3759,6 +4008,197 @@
                         </StackPanel>
 
                         <!--
+                            EXIF-Reihe: gehört zu den Dateiprüfungen und läuft wie diese nur
+                            mit Häkchen bei CHK_BildPrüfen. A = Ausrichtung (Drehwert),
+                            M = Masse laut EXIF gegen die echten Pixelmasse. Grau bei Formaten,
+                            aus denen nichts gelesen wird (PNG, GIF, WebP).
+                        -->
+                        <StackPanel x:Name="STP_PrüfZeileExif" Orientation="Horizontal">
+                            <Border
+                                x:Name="BRD_AmpelExifAusrichtung"
+                                Width="20"
+                                Height="20"
+                                Margin="1,1,1,1"
+                                d:Background="GreenYellow"
+                                Background="{Binding IsExifGedreht, Converter={StaticResource ConverterAmpelFarbe}}"
+                                BorderBrush="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                                BorderThickness="2"
+                                ToolTipService.ShowDuration="30000">
+                                <Border.ToolTip>
+                                    <ToolTip
+                                        x:Name="TTP_AmpelExifAusrichtung"
+                                        MaxWidth="320"
+                                        HasDropShadow="True"
+                                        Placement="Bottom"
+                                        VerticalOffset="8">
+                                        <Border
+                                            x:Name="BRD_ExifAusrichtungKarte"
+                                            Padding="12,12,14,12"
+                                            Background="#F4F4F0"
+                                            BorderBrush="#C0C0BA">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="BorderThickness" Value="3,0,0,0" />
+                                                    <Setter Property="BorderBrush" Value="#3B82C4" />
+                                                </Style>
+                                            </Border.Style>
+
+                                            <StackPanel x:Name="STP_ExifAusrichtung">
+                                                <StackPanel
+                                                    x:Name="STP_ExifAusrichtungKopf"
+                                                    Margin="0,0,0,8"
+                                                    Orientation="Horizontal">
+                                                    <TextBlock
+                                                        x:Name="IC_ExifAusrichtung"
+                                                        Margin="0,0,8,0"
+                                                        VerticalAlignment="Center"
+                                                        FontFamily="Segoe Fluent Icons"
+                                                        FontSize="16"
+                                                        Foreground="#3B82C4"
+                                                        Text="&#xE7AD;" />
+                                                    <TextBlock
+                                                        x:Name="TXT_ExifAusrichtungTitel"
+                                                        VerticalAlignment="Center"
+                                                        FontSize="12"
+                                                        FontWeight="SemiBold"
+                                                        Foreground="#222222"
+                                                        Text="A – Ausrichtung laut EXIF" />
+                                                </StackPanel>
+
+                                                <TextBlock
+                                                    x:Name="TXT_ExifAusrichtungBefund"
+                                                    Margin="0,0,0,8"
+                                                    d:Text="Drehwert 6: Zur richtigen Ansicht wird das Bild um 90° im Uhrzeigersinn gedreht.&#x0a;Diese Anzeige dreht nicht mit – der Explorer zeigt es anders als hier."
+                                                    FontSize="11"
+                                                    Foreground="#555555"
+                                                    Text="{Binding ExifAusrichtungText}"
+                                                    TextWrapping="Wrap" />
+
+                                                <TextBlock
+                                                    x:Name="TXT_ExifAusrichtungWas"
+                                                    Margin="0,0,0,8"
+                                                    FontSize="11"
+                                                    Foreground="#555555"
+                                                    Text="Kameras speichern ein Hochformatfoto oft quer und vermerken nur, wie es zu drehen ist. Der Explorer folgt dem Vermerk, diese Anzeige nicht – Rot heisst: Hier steht das Bild anders als dort."
+                                                    TextWrapping="Wrap" />
+
+                                                <Separator x:Name="SEP_ExifAusrichtung" Margin="0,0,0,6" />
+
+                                                <TextBlock
+                                                    x:Name="TXT_ExifAusrichtungFuss"
+                                                    FontSize="10"
+                                                    Foreground="#999999"
+                                                    Text="Gelesen wird nur bei JPEG und TIFF, und nur Kopf und Metadaten – das kostet kaum mehr als eine Millisekunde. Bei anderen Formaten bleibt das Feld grau."
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+                                    </ToolTip>
+                                </Border.ToolTip>
+
+                                <TextBlock
+                                    x:Name="TXT_AmpelExifAusrichtung"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    FontFamily="Segoe UI"
+                                    FontSize="9"
+                                    FontWeight="SemiBold"
+                                    Foreground="#FF1F2937"
+                                    Text="A" />
+                            </Border>
+                            <Border
+                                x:Name="BRD_AmpelExifMasse"
+                                Width="20"
+                                Height="20"
+                                Margin="1,1,1,1"
+                                d:Background="GreenYellow"
+                                Background="{Binding IsExifMasseAbweichend, Converter={StaticResource ConverterAmpelFarbe}}"
+                                BorderBrush="{DynamicResource {x:Static SystemColors.ControlBrushKey}}"
+                                BorderThickness="2"
+                                ToolTipService.ShowDuration="30000">
+                                <Border.ToolTip>
+                                    <ToolTip
+                                        x:Name="TTP_AmpelExifMasse"
+                                        MaxWidth="320"
+                                        HasDropShadow="True"
+                                        Placement="Bottom"
+                                        VerticalOffset="8">
+                                        <Border
+                                            x:Name="BRD_ExifMasseKarte"
+                                            Padding="12,12,14,12"
+                                            Background="#F4F4F0"
+                                            BorderBrush="#C0C0BA">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="BorderThickness" Value="3,0,0,0" />
+                                                    <Setter Property="BorderBrush" Value="#3B82C4" />
+                                                </Style>
+                                            </Border.Style>
+
+                                            <StackPanel x:Name="STP_ExifMasse">
+                                                <StackPanel
+                                                    x:Name="STP_ExifMasseKopf"
+                                                    Margin="0,0,0,8"
+                                                    Orientation="Horizontal">
+                                                    <TextBlock
+                                                        x:Name="IC_ExifMasse"
+                                                        Margin="0,0,8,0"
+                                                        VerticalAlignment="Center"
+                                                        FontFamily="Segoe Fluent Icons"
+                                                        FontSize="16"
+                                                        Foreground="#3B82C4"
+                                                        Text="&#xED5E;" />
+                                                    <TextBlock
+                                                        x:Name="TXT_ExifMasseTitel"
+                                                        VerticalAlignment="Center"
+                                                        FontSize="12"
+                                                        FontWeight="SemiBold"
+                                                        Foreground="#222222"
+                                                        Text="M – Masse laut EXIF" />
+                                                </StackPanel>
+
+                                                <TextBlock
+                                                    x:Name="TXT_ExifMasseBefund"
+                                                    Margin="0,0,0,8"
+                                                    d:Text="EXIF nennt 4000 × 3000, die Datei hat 1600 × 1200.&#x0a;Vermutlich nach der Aufnahme beschnitten oder verkleinert."
+                                                    FontSize="11"
+                                                    Foreground="#555555"
+                                                    Text="{Binding ExifMasseText}"
+                                                    TextWrapping="Wrap" />
+
+                                                <TextBlock
+                                                    x:Name="TXT_ExifMasseWas"
+                                                    Margin="0,0,0,8"
+                                                    FontSize="11"
+                                                    Foreground="#555555"
+                                                    Text="Verglichen werden die Masse in den EXIF-Angaben mit den echten Pixeln der Datei. Die Anzeige hier richtet sich nach den Pixeln und bleibt unverzerrt – andere Programme nehmen mitunter die EXIF-Zahlen."
+                                                    TextWrapping="Wrap" />
+
+                                                <Separator x:Name="SEP_ExifMasse" Margin="0,0,0,6" />
+
+                                                <TextBlock
+                                                    x:Name="TXT_ExifMasseFuss"
+                                                    FontSize="10"
+                                                    Foreground="#999999"
+                                                    Text="Bis 16 Pixel Unterschied gilt als gleich: JPEG rechnet in Blöcken, und manche Kameras tragen die aufgefüllte Grösse ein. Vertauschte Breite und Höhe gelten ebenfalls als passend."
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+                                    </ToolTip>
+                                </Border.ToolTip>
+
+                                <TextBlock
+                                    x:Name="TXT_AmpelExifMasse"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    FontFamily="Segoe UI"
+                                    FontSize="9"
+                                    FontWeight="SemiBold"
+                                    Foreground="#FF1F2937"
+                                    Text="M" />
+                            </Border>
+                        </StackPanel>
+
+                        <!--
                             Zweite Sorte Prüfung: nicht „ist die Datei heil", sondern „taugt
                             das Bild etwas". Läuft immer, auch ohne Häkchen bei
                             CHK_BildPrüfen — gerechnet wird nur auf Angaben und Bildern, die
@@ -4181,7 +4621,7 @@
                     Height="28"
                     Margin="0,2,0,0"
                     Padding="7,0"
-                    HorizontalAlignment="Left"
+                    HorizontalAlignment="Stretch"
                     Command="{Binding CommandExecuteBildStretchAnpassenCommand, Mode=OneWay}"
                     Style="{StaticResource RibbonKnopf}"
                     ToolTipService.ShowDuration="30000">
@@ -4269,29 +4709,25 @@
                 100-px-Vorschaubild. Ohne Bild bleibt die Fläche leer, der Rahmen zeigt den
                 Streifen trotzdem an.
                 
-                Steht in der DEHNBAREN Zeile neben der Blätterfläche, nicht in einer eigenen
-                Auto-Zeile darunter. Zwei Gründe:
+                Steht in der Ampelzeile, nicht in einer eigenen Auto-Zeile: Dort hätte er
+                seine Höhe fest zur Mindesthöhe des Fensters addiert, neben der Ampel nutzt
+                er Platz, den die Zeile ohnehin hat.
                 
-                Er wird damit so hoch, wie das Fenster hergibt — bei einem Verlauf aus Bändern
-                ist Höhe genau das, was ihn lesbar macht. Und er kostet dabei keinen Punkt
-                Mindesthöhe: Eine Auto-Zeile hätte ihre 72 Punkte fest zur Fensterhöhe
-                addiert, in der Sternzeile nimmt er nur, was ohnehin übrig ist.
-                
-                Waagerecht bei 68 Punkten, also rechts neben GRD_BlaetternLinks (10 bis 64)
-                und innerhalb der 96 Punkte, die die Spalte ohnehin misst — die Spalte wird
-                dadurch nicht breiter.
+                Waagerecht rechts neben der Ampel: von 66 bis 88,
+                also bis zur rechten Kante von BRD_PrüfKarte darüber. Unterer Rand 50 = Zeile
+                190 minus Ampelrahmen 140 — Signatur und Ampel sind damit gleich hoch.
             -->
             <Rectangle
                 x:Name="RCT_Farbsignatur"
                 Grid.Row="1"
-                Width="14"
-                Margin="67,0,0,54"
+                Width="22"
+                Margin="66,0,0,50"
                 HorizontalAlignment="Left"
                 d:Visibility="Visible"
                 Fill="{Binding BildFarbsignatur}"
                 Stroke="Black"
-                Visibility="{Binding HatBild, Converter={StaticResource CLconverterVisiblityBoolian}}"
-                ToolTip="Farbsignatur: Durchschnittsfarbe des Bildes, von oben nach unten in Bändern">
+                ToolTip="Farbsignatur: Durchschnittsfarbe des Bildes, von oben nach unten in Bändern"
+                Visibility="{Binding HatBild, Converter={StaticResource CLconverterVisiblityBoolian}}">
                 <d:Rectangle.Fill>
                     <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
                         <GradientStop Color="#FFE7F926" />
@@ -4355,7 +4791,7 @@
                     MouseOverBorderBrush="{DynamicResource {x:Static SystemColors.ActiveCaptionBrushKey}}"
                     PressedBackground="#FFCACFFE"
                     SmallImageSource="{StaticResource di_EinGleicher}"
-                    ToolTip="Byte-Abgleich, gleiches Bild">
+                    ToolTip="Byte-Abgleich, gleiches Bild.&#x0a;Rechtsklick: Doppelte im ganzen Ordner finden, ältere Doppelte nach „Doppelt“ verschieben.">
                     <RibbonButton.ContextMenu>
                         <ContextMenu x:Name="CTM_ByteAbgleich">
                             <MenuItem
@@ -4529,8 +4965,8 @@
                 als Kästchen stehen.
                 
                 E117 aus Segoe UI Symbol — dort ein kräftiger Doppelpfeil-Kreis. In Segoe
-                MDL2 Assets wäre dieselbe Nummer eine dünne Linienform, und das früher
-                benutzte E72C gibt es in Segoe UI Symbol gar nicht.
+                MDL2 Assets wäre dieselbe Nummer eine dünne Linienform, und E72C gibt es
+                in Segoe UI Symbol gar nicht.
             -->
             <Button
                 x:Name="BTN_BilderAktualisieren"
@@ -4542,8 +4978,8 @@
                 ToolTip="Alle Bilder neu einlesen">
                 <StackPanel x:Name="STP_BilderAktualisieren" Orientation="Horizontal">
                     <!--
-                        Feste 26 statt Auto: Eingeklappt soll der Knopf genau die 28 messen
-                        wie vorher (26 + zweimal 1 Rand). Das Zeichen selbst misst 18,4.
+                        Feste 26 statt Auto: Eingeklappt misst der Knopf genau 28
+                        (26 + zweimal 1 Rand). Das Zeichen selbst misst 18,4.
                     -->
                     <TextBlock
                         x:Name="IC_BilderAktualisieren"
@@ -4557,20 +4993,20 @@
 
                     <!--
                         Die Beschriftung wächst beim Überfahren aus dem Nichts heraus.
-
+                        
                         Animiert wird die BREITE dieses TextBlocks, nicht die des Knopfes:
                         Der Knopf misst sich am Inhalt und wächst dadurch von selbst mit,
                         und der ganze Rest der Leiste rückt sauber mit nach rechts.
-
+                        
                         Der Abstand zum Zeichen steckt im Padding, nicht im Margin — ein
                         Margin würde auch bei Breite 0 seine 6 Punkte behalten und den
                         eingeklappten Knopf auf 34 aufblähen.
-
+                        
                         Zielbreite 123 ist gemessen, nicht geraten: „Ansicht aktualisieren"
                         misst in Segoe UI bei Grösse 12 genau 108,6 DIP, dazu 6 links und
                         8 rechts. Auf Auto lässt sich nicht animieren, deshalb die Zahl.
                         Wird der Text geändert, muss sie mitgeändert werden.
-
+                        
                         Der Auslöser ist ein MultiDataTrigger und prüft IsEnabled mit: Ein
                         gesperrter Knopf darf sich nicht aufklappen und Tatendrang
                         vortäuschen — dieselbe Regel wie beim grünen Überfahren in
@@ -4578,11 +5014,11 @@
                     -->
                     <TextBlock
                         x:Name="TXT_BilderAktualisieren"
+                        Padding="6,0,8,0"
                         VerticalAlignment="Center"
                         d:Width="123"
                         FontFamily="Segoe UI"
                         FontSize="12"
-                        Padding="6,0,8,0"
                         Text="Ansicht aktualisieren"
                         TextTrimming="None"
                         TextWrapping="NoWrap">
@@ -4633,8 +5069,6 @@
                 </StackPanel>
             </Button>
 
-            <!--  Indikatoren (Webcam/Mikrofon/Screen-Share) → jetzt im Host-Cluster (MainWindow), oben rechts.  -->
-
             <!--
                 Unscheinbarer Button: blendet die Such-/Index-Leiste ein/aus.
                 
@@ -4647,11 +5081,11 @@
                 Beschriftet mit „Erw. Suche", nicht mit „Index": Was ein Index ist, weiss
                 nur, wer ihn selbst angelegt hat. Was die Leiste tut, steht damit auf dem
                 Knopf.
-
+                
                 Die Beschriftung steht dauerhaft da und klappt nicht auf wie bei den
                 Nachbarn: Dies ist ein Umschalter, und wozu er umschaltet, muss man
                 lesen können, ohne ihn zu suchen.
-
+                
                 Die feste Breite 84 ist entfallen — der Knopf misst sich am Inhalt wie
                 „Ansicht aktualisieren" daneben. Padding 10,0 gibt ihm dieselbe Luft.
             -->
@@ -4664,46 +5098,18 @@
                 Style="{StaticResource SuchleisteKnopf}"
                 ToolTip="Erweiterte Suche über den Index ein-/ausblenden (Umschalt+F)">
 
-                <!--
-                    Gezeichnet, nicht als Schriftzeichen: Segoe MDL2 Assets kennt kein
-                    Fernglas.
 
-                    Ein einziger Pfad statt der früheren fünf Rechtecke im Canvas. Die
-                    Rechteck-Fassung las sich bei 16 Punkten als „H" beziehungsweise als
-                    Hantel: Okular und Rohr waren fast gleich breit, es fehlte also die
-                    Verjüngung nach oben, und die Brücke war mit 6 von 16 Punkten zu
-                    breit und sass zu tief.
-
-                    Diese Form ist gegen sechs Entwürfe ausgewählt, gerendert in echter
-                    Knopfgrösse. Drei Merkmale tragen sie, alle drei sind nötig:
-                      · Okulare oben schmal (2,6 breit), Rohre unten breit (5,8)
-                      · Rohre nach unten leicht gespreizt — die Objektive; die Spreizung
-                        bleibt bei zwei Punkten, stärker sah es nach Kopfhörer aus
-                      · Boden nur gebrochen, nicht gerundet: Radius 1,1 bei 5,8 Punkten
-                        Rohrbreite. Der erste Entwurf hatte dort 2,9 — den halben
-                        Rohrdurchmesser, also einen Halbkreis, und damit Kugeln statt
-                        Objektivfassungen. Unter 1 wird daraus ein Kasten; gemessen an
-                        Entwürfen mit 2,9 / 2,2 / 1,6 / 1,1 / 0,7
-                      · Brücke kurz und auf Schulterhöhe, nicht am oberen Rand — ganz
-                        oben ergibt die Form ein „П"
-
-                    Stretch="None", damit die Koordinaten 1:1 Punkte bleiben. Die Bindung
-                    auf den Button-Vorfahren ersetzt das frühere TemplateBinding — der
-                    Inhalt liegt jetzt ausserhalb des Templates — und nimmt weiter dessen
-                    Schriftfarbe an, auch beim Überfahren.
-                -->
-                <StackPanel x:Name="STP_IndexSuchleiste" VerticalAlignment="Center" Orientation="Horizontal">
+                <StackPanel
+                    x:Name="STP_IndexSuchleiste"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal">
                     <Path
                         x:Name="PTH_Fernglas"
                         Width="16"
-                        Height="13"
-                        Margin="0,1,6,0"
+                        Height="15"
+                        Margin="0,0,6,0"
                         VerticalAlignment="Center"
-                        Data="M2.1,0 h2.6 a0.8,0.8 0 0 1 0.8,0.8 v2.5 h-4.2 v-2.5 a0.8,0.8 0 0 1 0.8,-0.8 z
-                              M11.3,0 h2.6 a0.8,0.8 0 0 1 0.8,0.8 v2.5 h-4.2 v-2.5 a0.8,0.8 0 0 1 0.8,-0.8 z
-                              M1.3,2.7 h4.2 l0.5,2.3 v5.2 a1.1,1.1 0 0 1 -1.1,1.1 h-3.6 a1.1,1.1 0 0 1 -1.1,-1.1 v-4.8 z
-                              M14.7,2.7 h-4.2 l-0.5,2.3 v5.2 a1.1,1.1 0 0 0 1.1,1.1 h3.6 a1.1,1.1 0 0 0 1.1,-1.1 v-4.8 z
-                              M5.7,3.5 h4.6 v2.1 h-4.6 z"
+                        Data="M2,0 h5 v3 h-5 z                               M9,0 h5 v3 h-5 z                               M1,4 h5 v8 h-6 v-7 z                               M10,4 h5 l1,1 v7 h-6 z                               M7,5 h2 v6 h-2 z                               M0,13 h6 v2 h-6 z                               M10,13 h6 v2 h-6 z"
                         Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
                         Stretch="None" />
 
@@ -4718,7 +5124,7 @@
 
             <!--
                 ABGELÖSTE FASSUNG von BTN_IndexSuchleiste, ausgeblendet stehen gelassen.
-
+                
                 Sie trägt den alten Inline-Style aus der Zeit der über dem Bild
                 schwebenden Knöpfe: Ecken 5, Rand #33000000, graues Überfahren. Wer den
                 Vergleich sehen will, setzt Visibility auf Visible und den neuen Knopf
@@ -4852,19 +5258,9 @@
             </Button>
 
             <!--
-                HIER STAND BRD_AufgabeFortschritt.
-                
-                Der Streifen sitzt jetzt in GRD_StreifenUeberBild, in der Zeile über dem
-                Bild. Grund: Diese Zeile ist wegen der Kontur-Karte ohnehin 36 Punkte hoch
-                und links leer — der Streifen kostet dort keinen Punkt zusätzlich. Und die
-                Kopfleiste hier war mit label (190) plus zwei Knöpfen plus 280 für den
-                Streifen die engste Reihe der Ansicht.
-            -->
-
-            <!--
-                Die Bildersuche lief bis hier als Popup unter dem Knopf. Sie sitzt jetzt
-                in einem eigenen Werkzeugfenster (IndexSuchFenster), geöffnet über
-                IsSuchleisteOffen in NormalAnsicht.xaml.cs.
+                Die Bildersuche ist ein eigenes Werkzeugfenster (IndexSuchFenster), kein
+                Popup unter dem Knopf; geöffnet über IsSuchleisteOffen in
+                NormalAnsicht.xaml.cs.
                 
                 Grund: Ein Popup mit StaysOpen="False" schliesst sich, sobald man in den
                 Explorer klickt — und genau das braucht man, um einen Ordner auf die
@@ -4873,20 +5269,22 @@
             -->
 
             <!--
-                Filterfeld mit eingebautem Lösch-Knopf. Stand vorher in
-                STP_KopfleisteRechts zwischen den Angaben zum Bild; es beschreibt aber
-                kein Bild, sondern engt die Liste ein — und steht damit hier richtig,
-                neben „Bilder neu einlesen" und der Bildersuche.
-
+                Filterfeld mit eingebautem Lösch-Knopf. Es beschreibt kein Bild, sondern
+                engt die Liste ein — und steht deshalb hier, neben „Bilder neu einlesen"
+                und der Bildersuche, nicht bei den Angaben zum Bild.
+                
                 Der Knopf liegt IM Feld, wie in jedem Suchfeld von Windows. Dafür braucht
                 es das Grid: Eine TextBox hat keinen Platz für Beiwerk, also wird der Knopf
                 darübergelegt und rechtsbündig gesetzt.
-
+                
                 Das Freihalten des Knopfplatzes steckt im Style Filterfeld: Der
                 ScrollViewer im Template hält 22 nach rechts frei, sonst liefe eine lange
                 Eingabe unter dem Knopf hindurch.
             -->
-            <Grid x:Name="GRD_Filterfeld" Margin="10,0,0,0" VerticalAlignment="Center">
+            <Grid
+                x:Name="GRD_Filterfeld"
+                Margin="10,0,0,0"
+                VerticalAlignment="Center">
                 <TextBox
                     x:Name="TXB_DateinameFiltern"
                     Width="108"
@@ -4899,14 +5297,14 @@
                     Das ✕ im Feld ist die Geste, die jeder aus Such- und Adressfeldern
                     kennt — hier heisst es nicht „abbrechen", sondern „Feld leeren". Ein
                     Radiergummi wäre treffender benannt, aber niemand sucht danach.
-
+                    
                     E10A aus Segoe UI Symbol, weil es dort kräftig ist. Dieselbe Nummer in
                     Segoe MDL2 Assets ist eine Haarlinie und verschwindet bei 20 Punkten
                     Knopfgrösse fast.
-
+                    
                     Randlos und mit durchsichtigem Grund, damit er im Feld liegt statt
                     darauf. Beim Überfahren dasselbe Grün wie überall sonst.
-
+                    
                     Die Visibility-Bindung auf das EIGENE IsEnabled ist der Kniff, der ihn
                     verschwinden lässt, solange das Feld leer ist — CanExecuteFilterLeeren
                     schaltet ihn dann ab. Der ElementName muss auf diesen Knopf zeigen;
@@ -4963,10 +5361,10 @@
 
             <!--
                 Diagnosezähler, gleiche Machart wie die Info-Kacheln der rechten Leiste.
-
+                
                 Steht neben dem Filterfeld, weil er genau dessen Arbeit zählt:
                 Filterdurchläufe und Ordner-Einlesevorgänge.
-
+                
                 Visibility ausdrücklich auf Visible: Der Style InfoKachel blendet über
                 HatBild aus, aber dieser Zähler beschreibt kein Bild und soll gerade dann
                 lesbar bleiben, wenn ein Filter alles ausgeblendet hat.
@@ -4988,13 +5386,13 @@
             <!--
                 Zahnrad: die Handvoll Schalter, die den Rechner beschreiben statt den
                 Suchlauf.
-
+                
                 Steht am Ende der Leiste, nicht zwischen Filterfeld und Bildersuche: Was
                 hier drin liegt, gilt für die ganze Anwendung und wird selten angefasst.
                 Bis hierher stand der einzige Schalter in der Filterkarte der Bildersuche
                 und war nur zu finden, wenn man den Filter aufklappte — ein Ort für
                 Suchoptionen, nicht für Anwendungseinstellungen.
-
+                
                 E713 aus Segoe MDL2 Assets ist das gefüllte Zahnrad; das E115 aus Segoe UI
                 Symbol daneben wäre eine Haarlinienfassung und fiele neben dem kräftigen
                 E117 des Nachbarknopfes ab.
@@ -5021,7 +5419,7 @@
                 StaysOpen="False": Ein Klick daneben schliesst das Feld und schreibt den
                 Zustand über die TwoWay-Bindung zurück — ohne sie bliebe das ViewModel auf
                 „offen" stehen und der nächste Klick aufs Zahnrad täte nichts.
-
+                
                 Der Rand von 10 um die Karte ist der Platz für den Schatten: Ein Popup ist
                 nur so gross wie sein Inhalt, ohne Rand würde der Schatten abgeschnitten.
             -->
@@ -5062,7 +5460,7 @@
                             FontFamily="Segoe UI"
                             FontSize="11"
                             Foreground="Gray"
-                            Text="Gilt für diesen Rechner und bleibt nach dem Beenden erhalten."
+                            Text="Wird automatisch gespeichert."
                             TextWrapping="Wrap" />
 
                         <!--  Namenssortierung: Explorer statt SpeedCommander  -->
@@ -5076,6 +5474,18 @@
                             Foreground="#FF555555"
                             IsChecked="{Binding SortierenWieExplorer, Mode=TwoWay}"
                             ToolTip="Aus: Reihenfolge wie im SpeedCommander (Standard). Ein: Reihenfolge wie im Windows-Explorer – Interpunktion und führende Nullen wiegen anders." />
+
+                        <!--  CLIP vorladen: Wartezeit beim ersten Gebrauch gegen Speicher ab Start  -->
+                        <CheckBox
+                            x:Name="CHK_ClipVorladen"
+                            Margin="0,8,0,0"
+                            VerticalContentAlignment="Center"
+                            Content="KI-Modell (CLIP) beim Start vorladen"
+                            FontFamily="Segoe UI"
+                            FontSize="13"
+                            Foreground="#FF555555"
+                            IsChecked="{Binding ClipVorladen, Mode=TwoWay}"
+                            ToolTip="Aus: Das Modell lädt erst, wenn eine Suche oder Analyse es braucht (Standard). Ein: Es lädt im Hintergrund, sobald das erste Bild angezeigt ist – die erste Suche antwortet dann sofort, dafür belegen die Modelle (rund 580 MB) von Anfang an Speicher." />
                     </StackPanel>
                 </Border>
             </Popup>
@@ -5097,7 +5507,7 @@
             ToolTip="Alle Bilder als Kacheln – schnell zu einem Bild springen"
             Visibility="{Binding IsImageMaximiert, Converter={StaticResource ConverterVisiblityBoolianInvertiert}}">
             <StackPanel x:Name="STP_BildListeInhalt" Orientation="Horizontal">
-                <!--  ECA5 = Tiles. Vorher E8FD (List) – das Panel zeigt aber ein Kachelraster.  -->
+                <!--  ECA5 = Tiles, nicht E8FD (List): Das Panel zeigt ein Kachelraster.  -->
                 <TextBlock
                     x:Name="IC_BildListe"
                     Margin="0,0,5,0"

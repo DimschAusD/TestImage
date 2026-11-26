@@ -86,9 +86,8 @@
     </UserControl.Resources>
 
     <!--
-        Rand durchsichtig: Das Panel sass früher in einem Popup und brauchte dort eine
-        eigene Kante, um sich vom Fenster dahinter abzuheben. Im eigenen Fenster ist die
-        Kante überflüssig und liegt als zweiter Rahmen direkt neben dem Fensterrahmen.
+        Rand durchsichtig: Im eigenen Fenster wäre eine sichtbare Kante überflüssig und
+        läge als zweiter Rahmen direkt neben dem Fensterrahmen.
         
         Die Stärke bleibt bei 1, damit sich die Innenmasse nicht um einen Punkt verschieben.
     -->
@@ -100,13 +99,12 @@
         CornerRadius="10">
 
         <!--
-            Zwei Zeilen statt eines durchgehenden Stapels: Im Stapel bekam die
-            Trefferfläche nur ihre Wunschhöhe, in einem hohen Fenster blieb darunter
+            Zwei Zeilen statt eines durchgehenden Stapels: Im Stapel bekäme die
+            Trefferfläche nur ihre Wunschhöhe, in einem hohen Fenster bliebe darunter
             eine leere Fläche stehen. Als eigene Sternzeile bekommt sie den Rest der
             Fensterhöhe.
 
-            An der Breite ändert das nichts: Die Spalte richtet sich weiter nach dem
-            breitesten Kind, wie zuvor der Stapel.
+            Die Breite richtet sich nach dem breitesten Kind.
         -->
         <Grid x:Name="GRD_Panel">
             <Grid.RowDefinitions>
@@ -1038,10 +1036,21 @@
                         Style="{StaticResource OutlineButtonStyle}"
                         ToolTip="Suche nach dem Begriff abbrechen"
                         Visibility="{Binding CommandExecuteBegriffSucheCommand.IsRunning, Converter={StaticResource CLconverterVisiblityBoolian}}" />
+                    <Button
+                        x:Name="BTN_UebersichtAbbrechen"
+                        Padding="6,2"
+                        VerticalAlignment="Center"
+                        d:Visibility="Visible"
+                        Command="{Binding CommandExecuteUebersichtCancelCommand}"
+                        Content="&#xE711;"
+                        Cursor="Hand"
+                        FontFamily="Segoe MDL2 Assets"
+                        FontSize="10"
+                        Style="{StaticResource OutlineButtonStyle}"
+                        ToolTip="Begriffsübersicht abbrechen"
+                        Visibility="{Binding CommandExecuteUebersichtCommand.IsRunning, Converter={StaticResource CLconverterVisiblityBoolian}}" />
                 </StackPanel>
             </Grid>
-
-            <!--  Such-Status steht jetzt rechts neben BTN_TrefferUebernehmen (weiter unten).  -->
 
             <!--  Ergebnis: erkannte Begriffe des gewählten Bildes – eigene Karte (wie die Einstellungen)  -->
             <Border
@@ -1319,8 +1328,27 @@
                 Visibility="{Binding IsIndexPopoverOffen, Converter={StaticResource CLconverterVisiblityBoolian}}">
                 <StackPanel x:Name="STP_Einstellungen">
 
-                    <!--  Kopfzeile: Anzahl + Ordner-Fortschritt  -->
+                    <!--  Kopfzeile: Anzahl + Ordner-Fortschritt, Einklappen rechts  -->
                     <Grid x:Name="GRD_EinstellungenKopf">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="COL_EinstellungenKopfInhalt" Width="*" />
+                            <ColumnDefinition x:Name="COL_EinstellungenSchliessen" Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button
+                            x:Name="BTN_EinstellungenSchliessen"
+                            Grid.Column="1"
+                            Margin="10,0,0,0"
+                            Padding="6,1"
+                            VerticalAlignment="Center"
+                            Command="{Binding CommandExecuteFilterPopoverSchliessenCommand}"
+                            Cursor="Hand"
+                            FontFamily="Segoe MDL2 Assets"
+                            FontSize="11"
+                            Style="{StaticResource OutlineButtonStyle}"
+                            ToolTip="Filter und Werkzeuge ausblenden – wieder aufrufbar über den Filter-Knopf neben dem Suchfeld">
+                            <!--  E70E = Chevron nach oben: einklappen wie bei der Ordner-Karte, kein Abbrechen-X  -->
+                            <TextBlock x:Name="IC_EinstellungenSchliessen" Text="&#xE70E;" />
+                        </Button>
                         <StackPanel
                             x:Name="STP_IndexAnzahl"
                             VerticalAlignment="Center"
@@ -1395,15 +1423,6 @@
                         Foreground="#FF555555"
                         IsChecked="{Binding BegriffeAufDeutsch, Mode=TwoWay}" />
 
-                    <!--
-                        HIER STAND CHK_SortierenWieExplorer.
-
-                        Der Schalter sitzt jetzt hinter dem Zahnrad der Kopfleiste
-                        (BTN_Einstellungen in NormalAnsicht.xaml). Diese Karte klappt nur
-                        über den Filter-Knopf auf und sammelt Suchoptionen; die
-                        Namenssortierung gilt dagegen für die ganze Anwendung und war hier
-                        praktisch nicht zu finden.
-                    -->
 
 
                     <!--  Trennlinie  -->
@@ -1420,7 +1439,7 @@
                             Margin="0,0,10,0"
                             Command="{Binding CommandExecuteUebersichtCommand}"
                             Style="{StaticResource OutlineButtonStyle}"
-                            ToolTip="Tag-Übersicht anzeigen">
+                            ToolTip="Alle Begriffe des Ordners mit Häufigkeit – eine Kachel anklicken zeigt die Bilder dazu">
                             <StackPanel x:Name="STP_UebersichtInhalt" Orientation="Horizontal">
                                 <TextBlock
                                     x:Name="TXT_UebersichtIcon"
@@ -2404,9 +2423,9 @@
                     </Grid>
 
                     <!--
-                        Befund zum gerade gewählten Bild. Bisher stand er nur im ToolTip
-                        des kleinen Abzeichens auf der Miniatur — dort findet man ihn nur,
-                        wenn man weiss, dass es ihn gibt.
+                        Befund zum gerade gewählten Bild, offen statt nur im ToolTip des
+                        kleinen Abzeichens auf der Miniatur — dort fände man ihn nur, wenn
+                        man weiss, dass es ihn gibt.
                     -->
                     <Border
                         x:Name="BRD_WasserzeichenBefund"
@@ -2753,23 +2772,22 @@
                         Statuszeile — bewusst hier oben, ausserhalb der Untergliederung.
 
                         Sie trägt zweierlei: das Ergebnis des Lernens und das Ergebnis der
-                        Wasserzeichen-Prüfung, die beim Indexieren mitläuft. Sie stand
-                        aber unten bei den Lernknöpfen, also in „Muster lernen und
-                        verwalten" — und die ist als Vorgabe zugeklappt. Wer auf Index
-                        klickte, bekam sein Prüfergebnis damit in einen Bereich
-                        geschrieben, den er nicht sieht.
+                        Wasserzeichen-Prüfung, die beim Indexieren mitläuft. Unten bei den
+                        Lernknöpfen läge sie in „Muster lernen und verwalten" — und das
+                        ist als Vorgabe zugeklappt. Wer auf Index klickt, bekäme sein
+                        Prüfergebnis in einen Bereich geschrieben, den er nicht sieht.
 
-                        Ausserdem über die volle Breite und umbrechend: Vorher stand sie
-                        einzeilig im Restplatz neben dem Knopf und schnitt in diesem
-                        schmalen Panel nach rund vierzig Zeichen ab. Gerade die langen
+                        Ausserdem über die volle Breite und umbrechend: Einzeilig im
+                        Restplatz neben dem Knopf schnitte sie in diesem schmalen Panel
+                        nach rund vierzig Zeichen ab. Gerade die langen
                         Meldungen sagen das Nötige — warum ein Muster übersprungen wurde,
                         wie viele Bilder noch fehlen.
                     -->
                     <!--
                         Balken über der Statuszeile, wie beim Textlesen: Die Zahlen stehen
                         darunter im Status, der Balken sagt auf einen Blick, wie weit der
-                        Lauf ist. Ein Lernordner mit vielen Bildern läuft Minuten — vorher
-                        war daran nur eine durchlaufende Schraffur zu sehen.
+                        Lauf ist. Ein Lernordner mit vielen Bildern läuft Minuten, und eine
+                        durchlaufende Schraffur sagt darüber nichts.
 
                         Schraffur bleibt für die Anlaufzeit: Bis zur ersten Stückmeldung
                         gibt es nichts zu zeigen (WasserzeichenUnbestimmt).
@@ -3018,8 +3036,7 @@
 
                         <!--
                             Ohne Haken kein Dialog: gelernt wird der Ordner des angezeigten
-                            Bildes. Der Dialog kam bisher bei jedem Lauf und begann ohnehin
-                            genau dort.
+                            Bildes. Ein Dialog bei jedem Lauf begänne ohnehin genau dort.
                         -->
                         <CheckBox
                             x:Name="CHK_WasserzeichenLernOrdnerWaehlen"
@@ -3117,12 +3134,11 @@
                                     CornerRadius="6">
 
                                     <!--
-                                        HIER HING DER TOOLTIP MIT DER GROSSEN MUSTERANSICHT.
-
-                                        An der ganzen Zeile ging er bei jeder Mausbewegung über die
-                                        Liste auf — auch beim blossen Scrollen und beim Zielen auf den
-                                        Entfernen-Knopf. Er sitzt jetzt an BRD_MusterKlein: Wer das
-                                        Muster grösser sehen will, zeigt auf das Muster.
+                                        Kein ToolTip an der ganzen Zeile: Er ginge bei jeder
+                                        Mausbewegung über die Liste auf — auch beim blossen Scrollen
+                                        und beim Zielen auf den Entfernen-Knopf. Die grosse
+                                        Musteransicht hängt an BRD_MusterKlein: Wer das Muster
+                                        grösser sehen will, zeigt auf das Muster.
                                     -->
 
                                     <Grid x:Name="GRD_MusterZeile">
@@ -3853,11 +3869,12 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Button
+                                    x:Name="BTN_Treffer"
                                     Margin="0,0,6,6"
-                                    Command="{Binding DataContext.CommandExecuteTrefferOeffnenCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                    CommandParameter="{Binding Path}"
+                                    Command="{Binding DataContext.CommandExecuteTrefferGewähltCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                    CommandParameter="{Binding}"
                                     Cursor="Hand"
-                                    ToolTip="{Binding DateiName}">
+                                    ToolTip="{Binding KachelHinweis}">
                                     <Button.Template>
                                         <ControlTemplate TargetType="Button">
                                             <Grid Width="104" Height="78">
@@ -3881,6 +3898,24 @@
                                                         FontSize="10"
                                                         Foreground="White"
                                                         Text="{Binding ProzentText}" />
+                                                </Border>
+                                                <!--  Begriffsübersicht: Die Kachel steht für ihren Begriff, also muss er draufstehen.  -->
+                                                <Border
+                                                    x:Name="BRD_KachelBegriff"
+                                                    Margin="4,4,4,0"
+                                                    Padding="4,1"
+                                                    HorizontalAlignment="Left"
+                                                    VerticalAlignment="Top"
+                                                    Background="#CC000000"
+                                                    CornerRadius="4"
+                                                    Visibility="{Binding IstBegriff, Converter={StaticResource CLconverterVisiblityBoolian}}">
+                                                    <TextBlock
+                                                        x:Name="TXT_KachelBegriff"
+                                                        FontFamily="Segoe UI"
+                                                        FontSize="10"
+                                                        Foreground="White"
+                                                        Text="{Binding DateiName}"
+                                                        TextTrimming="CharacterEllipsis" />
                                                 </Border>
                                             </Grid>
                                         </ControlTemplate>

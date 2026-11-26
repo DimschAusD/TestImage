@@ -98,15 +98,6 @@ namespace TestImage
         [ObservableProperty]
         public partial int InnerZählerCount { get; set; } = 0;
 
-        // ProzentAbgleich ist entfallen. Es war der fertig formatierte Prozenttext für
-        // TXBL_ProzentProgressbar über der Miniaturleiste. Seit dieser Balken in
-        // BRD_AufgabeFortschritt aufgegangen ist, war die Eigenschaft an keine Bindung
-        // mehr geknüpft — sie wurde nur noch geschrieben.
-        //
-        // Schaden angerichtet hat sie trotzdem: Sie war eine zweite Wahrheit über
-        // denselben Fortschritt und lief gegen PercentageValueVerschieben. Der Fortschritt
-        // aller Prüfbefehle steht jetzt allein in PercentageValueVerschieben.
-
         /// <summary>
         /// Gets or sets a value indicating whether the image file is damaged.
         /// <br>  Ampelfarbe: ConverterAmpelFarbe — true heisst auffaellig.</br>
@@ -187,6 +178,11 @@ namespace TestImage
         [ObservableProperty]
         public partial bool SollBildGeprüftWerden { get; set; } = false;
 
+        /// <summary>
+        /// Fortschritt aller Prüfbefehle, einzige Quelle dafür. Keine zweite Eigenschaft
+        /// daneben (etwa ein fertig formatierter Prozenttext): Zwei Wahrheiten über
+        /// denselben Fortschritt laufen auseinander.
+        /// </summary>
         [ObservableProperty]
         public partial double PercentageValueVerschieben { get; set; }
 
@@ -372,9 +368,8 @@ namespace TestImage
         /// <summary>
         /// Geräteliste für den Tooltip: je Zeile eines, höchstens sechs.
         ///
-        /// Vorher standen alle Namen durch Kommas getrennt in einer Zeile — mit ein paar
-        /// angemeldeten Geräten lief der Tooltip quer über den Bildschirm. Untereinander
-        /// bleibt er schmal, und die Obergrenze hält ihn auch dann kurz, wenn jemand seine
+        /// Durch Kommas getrennt in einer Zeile liefe der Tooltip schon mit ein paar
+        /// angemeldeten Geräten quer über den Bildschirm. Untereinander bleibt er schmal, und die Obergrenze hält ihn auch dann kurz, wenn jemand seine
         /// halbe Wohnung gekoppelt hat.
         /// </summary>
         private static string Aufzaehlung(System.Collections.Generic.IReadOnlyList<string> namen)
@@ -417,7 +412,7 @@ namespace TestImage
             // EnableRaisingEvents — dieses Exemplar überwacht nichts.
             //
             // Fehler still: Es ist reine Vorsorge. Klappt sie nicht, lädt die Assembly
-            // eben wie bisher beim ersten Drop.
+            // eben beim ersten Drop.
             _ = Task.Run(() =>
             {
                 try
@@ -436,6 +431,16 @@ namespace TestImage
             _geraeteTimer.Tick += GeraeteTimerTick;
             _geraeteTimer.Start();
             GeraeteTimerTick(null, EventArgs.Empty);
+
+            // Zurück aus einer anderen Anwendung: Dort kann der Ordner gelöscht worden
+            // sein, meist im Explorer. Ohne diese Prüfung fiele das erst beim Blättern
+            // auf — die Sprungbremse in EntferneVerschwundenesBild räumt Bild für Bild,
+            // und man müsste sich bis zum leeren Zustand durchklicken. Die Prüfung läuft im
+            // Hintergrund und ändert nur etwas, wenn wirklich Dateien fehlen.
+            if (Application.Current is { } anwendung)
+            {
+                anwendung.Activated += (_, _) => _ = PruefeListeAufVerschwundeneDateienAsync(sofort: true);
+            }
 
             ocAufgabens = new ObservableCollection<MeinBildchen>();
 
@@ -465,6 +470,7 @@ namespace TestImage
             // Vergleichers; die Ansicht rührt er hier noch nicht an, es gibt sie ja noch
             // nicht.
             SortierenWieExplorer = Einstellungen.SortierenWieExplorer;
+            ClipVorladen = Einstellungen.ClipVorladen;
 
             AufgabenView = CollectionViewSource.GetDefaultView(ocAufgabens) as ListCollectionView;
             AufgabenView.SortDescriptions.Clear();
@@ -480,14 +486,25 @@ namespace TestImage
             // ist die eine Stelle, an der jeder dieser Wege vorbeikommt.
             AufgabenView.CurrentChanged += (s, e) => OcrVolltextAnfordern();
 
+            // Aus demselben Grund hier: Jeder Weg zum nächsten Bild zeigt sofort, was
+            // davon schon im Speicher liegt. Siehe AufgabeViewModel.Schnellblättern.cs.
+            AufgabenView.CurrentChanged += (s, e) => SchnellvorschauZeigen();
+
             // Warte-Indikator der Vollbildansicht an das Bildladen hängen.
             WarteAnzeigeAnkoppeln();
 
         }
 
+        /// <summary>
+        /// Sperrt nur bei einem echten langen Vorgang, nicht beim Laden des Bildes.
+        /// Das Bildladen setzt ebenfalls <c>PrüfungLäuft</c>; hinge der Pfeil daran,
+        /// fiele jeder Druck während des Ladens weg. Beim schnellen Klicken war das
+        /// die Mehrzahl. Was beim Blättern über ein noch ladendes Bild hinweg zu
+        /// sehen ist, regelt AufgabeViewModel.Schnellblättern.cs.
+        /// </summary>
         private bool CanExecuteBildNachLinksCommand()
         {
-            return !PrüfungLäuft
+            return !PruefungOhneBildladen
                     && AufgabenView != null
                     && AufgabenView.CurrentPosition > 0;
 
@@ -554,10 +571,12 @@ namespace TestImage
         /// <c>CurrentPosition &lt; 0</c> muss deshalb erlaubt bleiben. Verlangt diese
         /// Bedingung <c>&gt;= 0</c>, ist -1 eine Sackgasse — der Pfeil nach links verlangt
         /// <c>&gt; 0</c>, also sperren dann beide Richtungen.
+        ///
+        /// Das Bildladen sperrt nicht — Begründung bei CanExecuteBildNachLinksCommand.
         /// </summary>
         private bool CanExecuteBildNachRechtsCommand()
         {
-            return !PrüfungLäuft
+            return !PruefungOhneBildladen
                  && AufgabenView != null
                  && AufgabenView.Count > 0
                  && (AufgabenView.CurrentPosition < 0
@@ -629,8 +648,8 @@ namespace TestImage
         /// Liste nachsieht.
         ///
         /// Hier fällt eine verschwundene Datei ohne zusätzlichen Plattenzugriff auf: Der
-        /// Ladeweg musste sie ohnehin öffnen. Vorher fragte stattdessen jeder
-        /// Blätterschritt vorsorglich nach — auch wenn alles da war.
+        /// Ladeweg muss sie ohnehin öffnen. Kein Blätterschritt fragt deshalb
+        /// vorsorglich nach.
         ///
         /// Die Sprungbremse ist für den Fall, dass jemand den ganzen Ordner gelöscht hat:
         /// Ohne sie ginge das Weiterspringen durch die komplette Liste, jedes Mal mit einem
@@ -728,12 +747,10 @@ namespace TestImage
         /// Sieht die ganze Liste durch und entfernt Einträge, deren Datei es nicht mehr
         /// gibt — etwa weil sie im Explorer gelöscht wurde, während die Anwendung lief.
         ///
-        /// <b>Was sich gegenüber der früheren Fassung ändert:</b> Geprüft wird im
-        /// Hintergrund statt im UI-Faden, und entfernt wird einzeln statt über
-        /// <c>Clear()</c> mit anschliessendem Neubefüllen. Damit entfällt zugleich die
-        /// Positionsreparatur, die dort nötig war: <c>Clear()</c> setzte die Ansicht auf
-        /// −1, und bei −1 sperrten beide Blätterbefehle — wer eine Datei im Explorer
-        /// löschte und dann blätterte, stand fest.
+        /// Geprüft wird im Hintergrund, nicht im UI-Faden. Entfernt wird einzeln, nie
+        /// über <c>Clear()</c> mit Neubefüllen: <c>Clear()</c> setzt die Ansicht auf −1,
+        /// und bei −1 sperren beide Blätterbefehle — wer eine Datei im Explorer löschte
+        /// und dann blätterte, stand fest.
         /// </summary>
         /// <param name="sofort">
         /// Übergeht die Wartezeit zwischen zwei Läufen. Gesetzt, wenn das Weitertasten
@@ -757,7 +774,12 @@ namespace TestImage
                 // und die Sammlung selbst gehört dem UI-Faden.
                 var pfade = OcAufgabens.Select(b => b.BName).ToList();
 
-                var fehlende = await Task.Run(() =>
+                // Die Rückgängig-Datei liegt in der Ablage und steht deshalb nicht in der
+                // Liste. Im Explorer gelöscht oder zurückgeschoben, zeigte
+                // IC_RückgängigVorher sie trotzdem weiter an.
+                string vorher = BildchenVorher;
+
+                var (fehlende, vorherWeg) = await Task.Run(() =>
                 {
                     var weg = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -769,8 +791,16 @@ namespace TestImage
                         }
                     }
 
-                    return weg;
+                    return (weg, !string.IsNullOrEmpty(vorher) && !File.Exists(vorher));
                 });
+
+                // Nur leeren, wenn während der Prüfung nicht schon ein neues Bild
+                // verschoben wurde — das gehört dann nicht zu diesem Befund.
+                if (vorherWeg && BildchenVorher == vorher)
+                {
+                    CLconverterStringZuKleinemImage.InvalidateCache(vorher);
+                    BildchenVorher = string.Empty;
+                }
 
                 if (fehlende.Count == 0)
                 {
@@ -781,15 +811,42 @@ namespace TestImage
                 // sich das aktuelle Element geändert hat, muss das grosse Bild nachziehen.
                 object? vorherAktuell = AufgabenView?.CurrentItem;
 
-                foreach (var bildchen in OcAufgabens.Where(b => fehlende.Contains(b.BName)).ToList())
+                // Alles weg — der ganze Ordner wurde gelöscht: in einem Zug leeren. Einzeln
+                // entfernt fror die Oberfläche bei einem Ordner mit gut tausend Bildern
+                // zwei bis vier Sekunden ein; jedes Remove zog Ansicht, Miniaturleiste und
+                // Auswahl einzeln nach. Der Einwand gegen Clear() oben — Position −1
+                // sperrt das Blättern — gilt bei leerer Liste nicht, es gibt nichts zu
+                // blättern.
+                if (OcAufgabens.All(b => fehlende.Contains(b.BName)))
                 {
-                    OcAufgabens.Remove(bildchen);
+                    OcAufgabens.Clear();
+                }
+                else
+                {
+                    foreach (var bildchen in OcAufgabens.Where(b => fehlende.Contains(b.BName)).ToList())
+                    {
+                        OcAufgabens.Remove(bildchen);
+                    }
                 }
 
                 // Steht die Ansicht danach hinter dem Ende, zurück auf das letzte Bild.
                 if (AufgabenView is { IsCurrentAfterLast: true } view && OcAufgabens.Count > 0)
                 {
                     view.MoveCurrentToLast();
+                }
+
+                // Nichts mehr übrig — der ganze Ordner wurde gelöscht. Dann gibt es keinen
+                // Eintrag, den das Nachladen zeigen könnte, und die Bildfläche behielte das
+                // letzte Bild. Dieselben Nachläufer wie beim Neu-Einlesen eines
+                // verschwundenen Ordners.
+                if (OcAufgabens.Count == 0)
+                {
+                    LeereBildAnzeige();
+                    OriginalBildVerwerfen();
+                    PruefeAktuellerOrdnerIndiziert();
+                    LadeWasserzeichenBefunde(null);
+                    AktualisiereZeitleiste();
+                    return;
                 }
 
                 // War das angezeigte Bild unter den entfernten, steht die Auswahl jetzt auf
@@ -934,9 +991,9 @@ namespace TestImage
 
             InnerZählerCount++;
 
-            // Mehrfachauswahl: Bisher fiel der Aufruf hier stumm hindurch — der Zweig
-            // darunter greift nur bei genau einer Datei. Gezogen wird aber gern mit
-            // Strg mehreres auf einmal, und dann tat die Anwendung schlicht nichts.
+            // Mehrfachauswahl: Der Zweig darunter greift nur bei genau einer Datei.
+            // Gezogen wird aber gern mit Strg mehreres auf einmal, und ohne diesen Fall
+            // täte die Anwendung schlicht nichts.
             //
             // Eine Datei genügt: Eingelesen wird ohnehin ihr ganzer Ordner. Deshalb die
             // Bitte statt einer stillen Auswahl der ersten Datei — die wäre geraten, und
@@ -980,6 +1037,13 @@ namespace TestImage
 
                 if (ordnerWechselt)
                 {
+                    // Rückgängig gehört zum Ordner, aus dem verschoben wurde. Nach dem
+                    // Wechsel zeigte IC_RückgängigVorher weiter das Bild aus dem alten
+                    // Ordner, und BTN_VerschieberRückgängigMachen hätte es dorthin
+                    // zurückgeholt — in eine Liste, die gar nicht mehr geladen ist.
+                    // Beim Neu-Einlesen desselben Ordners bleibt es stehen.
+                    BildchenVorher = string.Empty;
+
                     // Die Meldungen im IndexSuchPanel gehören zum Ordner, nicht zur Sitzung.
                     // Nach dem Indexieren von kein_Fav und BTN_OrdnerEineEbeneHoch stand
                     // über dem nicht indexierten Ordner darüber weiter „Fertig: 93 Bilder
@@ -1144,16 +1208,13 @@ namespace TestImage
                 // 30 Hz, die Anzeige wirkt also durchgehend flüssig, und die Zahl
                 // der Unterbrechungen hängt an der Dauer statt an der Dateimenge.
                 //
-                // Die Schleife selbst bleibt Zeile für Zeile die alte: einzeln
-                // einfügen, damit beim ersten Bild das aktuelle Element gesetzt wird.
+                // Einzeln einfügen, damit beim ersten Bild das aktuelle Element
+                // gesetzt wird.
                 //
-                // Schon einmal gescheitert (steht in keinem Commit, der Versuch wurde
-                // verworfen): das Yield ganz zu streichen und dafür stapelweise
-                // einzufügen. Das war deutlich schlechter — ohne Yield pumpt der
-                // Dispatcher überhaupt nicht mehr, das Fenster ist bis zum Ende der
-                // Schleife tot, und stapelweise fällt zusätzlich weg, dass das erste
-                // Bild sofort als aktuelles Element ankommt. Wer hier wieder
-                // umbaut: Beides bleibt.
+                // Das Yield nicht streichen und nicht stapelweise einfügen: Ohne Yield
+                // pumpt der Dispatcher überhaupt nicht mehr, das Fenster ist bis zum
+                // Ende der Schleife tot, und stapelweise fällt zusätzlich weg, dass
+                // das erste Bild sofort als aktuelles Element ankommt.
                 var anzeigeTakt = Stopwatch.StartNew();
 
                 // Die längste Strecke ohne Unterbrechung ist die Zahl, an der das
@@ -1434,6 +1495,8 @@ namespace TestImage
         private void LeereBildAnzeige()
         {
             DisplayImage = null;
+            _angezeigterPfad = null;
+            _nurVorschauSichtbar = false;
             OriginalImageWidth = -1;
             OriginalImageHeight = -1;
             BildFarbsignatur = null;
@@ -1866,8 +1929,7 @@ namespace TestImage
                 return false;
             }
 
-            // Weg 1: In dieser Sitzung von hier weggelegt. Das war bisher die einzige
-            // Bedingung.
+            // Weg 1: In dieser Sitzung von hier weggelegt.
             if (SelectedBildchen.BildFürLinks)
             {
                 return true;
@@ -1877,14 +1939,14 @@ namespace TestImage
             // KI_Fehler, Doppelt, Besonders, Wasserzeichen.
             //
             // Nötig, weil beim Laden eines Ordners jedes Bild BildFürLinks = false
-            // bekommt. Öffnet man ein Bild aus einem kein_Fav-Ordner, war der Knopf
-            // deshalb tot, obwohl gerade dort das Zurücklegen gebraucht wird.
+            // bekommt. Öffnet man ein Bild aus einem kein_Fav-Ordner, wäre der Knopf
+            // sonst tot, obwohl gerade dort das Zurücklegen gebraucht wird.
             //
             // Die Prüfung ist bewusst am Ordner festgemacht und nicht einfach
             // weggelassen: Das Ziel ist der Elternordner der Datei, und das ist nur
             // richtig, solange sie in einer Ablage liegt. Bei einem gewöhnlichen
-            // Künstlerbild würde ↑ es sonst aus dem Künstlerordner herausbefördern —
-            // dass das bisher nicht passierte, lag allein an der Marke.
+            // Künstlerbild würde ↑ es sonst aus dem Künstlerordner herausbefördern;
+            // die Marke aus Weg 1 allein schützt davor nicht.
             string? eigenerOrdner = Path.GetDirectoryName(SelectedBildchen.BName);
             return !string.IsNullOrEmpty(eigenerOrdner) && IstAussortiert(eigenerOrdner);
         }
@@ -1911,9 +1973,9 @@ namespace TestImage
             {
                 if (File.Exists(zielVollPfad))
                 {
-                    // Vorher passierte hier gar nichts: keine Bewegung, keine Meldung,
-                    // der Knopf wirkte kaputt. Umbenannt wird bewusst nicht — ein Bild
-                    // mit angehängter Nummer findet man später nicht wieder.
+                    // Melden statt still nichts tun, sonst wirkt der Knopf kaputt.
+                    // Umbenannt wird bewusst nicht — ein Bild mit angehängter Nummer
+                    // findet man später nicht wieder.
                     MessageBox.Show(
                         "Im Ordner darüber liegt bereits eine Datei mit diesem Namen:\n\n"
                         + zielVollPfad + "\n\n"
@@ -1930,8 +1992,8 @@ namespace TestImage
                 }
                 else
                 {
-                    // Aus demselben Grund wie der Zweig oben: Hier passierte bisher
-                    // lautlos nichts. CanExecute prüft zwar auf Vorhandensein, aber
+                    // Aus demselben Grund wie der Zweig oben melden statt lautlos
+                    // nichts tun. CanExecute prüft zwar auf Vorhandensein, aber
                     // zwischen der Prüfung und dem Druck kann die Datei verschwinden —
                     // umbenannt im Explorer, weggeräumt von einem anderen Programm,
                     // oder der Pfad in der Liste ist veraltet.
@@ -2336,9 +2398,9 @@ namespace TestImage
         #region Command Kleines Bild grosses Bild Laden mit Infos
 
         /// <summary>
-        /// Nur noch: Ist überhaupt ein Bild gewählt?
+        /// Nur: Ist überhaupt ein Bild gewählt?
         ///
-        /// Vorher stand hier <c>File.Exists</c> — ein Plattenzugriff im UI-Faden, und zwar
+        /// Kein <c>File.Exists</c> hier — das wäre ein Plattenzugriff im UI-Faden, und zwar
         /// bei jeder Auswertung. Ausgelöst wird sie von beiden Miniaturleisten, die über
         /// <c>IsSynchronizedWithCurrentItem</c> an derselben Ansicht hängen. Auf einer
         /// schlafenden Platte kostet ein einziger solcher Zugriff die ganze Anlaufzeit,
@@ -2431,6 +2493,13 @@ namespace TestImage
             // Es lädt wieder – die Sprungbremse darf von vorn zählen.
             _verschwundenHintereinander = 0;
 
+            // Halt: schon weitergeblättert? Dann gehören auch die Masse nicht mehr zur
+            // Anzeige. Siehe AufgabeViewModel.Schnellblättern.cs.
+            if (LadelaufVeraltet(path, schalterAbräumen: false))
+            {
+                return;
+            }
+
             OriginalImageWidth = breite;
             OriginalImageHeight = hoehe;
 
@@ -2461,6 +2530,7 @@ namespace TestImage
                 IsFrameImBildDrin = null;
                 IsBildDownloadCorrupted = null;
                 IsBildNullDatei = null;
+                SetzeExifBefund(null);
 
                 PrüfungLäuft = false;
 
@@ -2479,14 +2549,22 @@ namespace TestImage
 
                 SWkleinesBild = stopwatch.Elapsed.TotalMilliseconds.ToString("F3") + " ms";
 
+                // Halt: schon weitergeblättert? Siehe AufgabeViewModel.Schnellblättern.cs.
+                if (LadelaufVeraltet(path))
+                {
+                    return;
+                }
+
                 // Die Zwischenstufe nur zeigen, solange das grosse Bild fehlt. Liegt es im
                 // Vorrat bereit, blitzte hier sonst das 100-Pixel-Bild auf, obwohl das
-                // scharfe im selben Augenblick folgen kann.
-                if (!grossAusVorrat)
+                // scharfe im selben Augenblick folgen kann. Steht schon die
+                // Schnellvorschau dieses Bildes, ist sie mindestens so gut.
+                if (!grossAusVorrat
+                    && !string.Equals(_angezeigterPfad, path, StringComparison.OrdinalIgnoreCase))
                 {
                     await Application.Current.Dispatcher.InvokeAsync(() =>
                     {
-                        DisplayImage = kl;
+                        BildAnzeigen(kl, path, scharf: false);
                     });
                 }
 
@@ -2496,6 +2574,13 @@ namespace TestImage
                 // deshalb nicht aufhalten. Läuft auch ohne Häkchen, siehe
                 // AufgabeViewModel.Bildbewertung.cs.
                 await BewerteAusVorschauAsync(path, kl);
+
+                // Halt vor dem teuersten Schritt: kein grosses Bild für ein Bild
+                // dekodieren, an dem man schon vorbei ist.
+                if (LadelaufVeraltet(path))
+                {
+                    return;
+                }
 
                 stopwatch = Stopwatch.StartNew();
 
@@ -2513,9 +2598,16 @@ namespace TestImage
                     ? vorrat!.Gross
                     : await Task.Run(() => MieneServices.CreateBitmap(path, decodeWidth, decodeHeight));
 
+                // Halt: Während des Dekodierens weitergeblättert — nie ein überholtes
+                // Bild über die Vorschau des gewählten legen.
+                if (LadelaufVeraltet(path))
+                {
+                    return;
+                }
+
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
-                    DisplayImage = gr;
+                    BildAnzeigen(gr, path, scharf: true);
                 });
 
                 // In Originalgrösse die volle Auflösung nachreichen.
@@ -2549,6 +2641,7 @@ namespace TestImage
                 IsFrameImBildDrin = null;
                 IsBildDownloadCorrupted = null;
                 IsBildNullDatei = null;
+                SetzeExifBefund(null);
 
 
                 if (!File.Exists(path))
@@ -2594,12 +2687,20 @@ namespace TestImage
                 // Farbsignatur aus dem Vorschaubild – nicht aus dem grossen Bild.
                 BildFarbsignatur = await Task.Run(() => Bildersuche.Farbsignatur.Erstelle(kl));
 
-                // Zwischenstufe nur ohne Vorrat – Begründung im Zweig darüber.
-                if (!grossAusVorrat)
+                // Halte wie im Zweig darüber.
+                if (LadelaufVeraltet(path))
+                {
+                    return;
+                }
+
+                // Zwischenstufe nur ohne Vorrat und ohne Schnellvorschau – Begründung im
+                // Zweig darüber.
+                if (!grossAusVorrat
+                    && !string.Equals(_angezeigterPfad, path, StringComparison.OrdinalIgnoreCase))
                 {
                     await Application.Current.Dispatcher.InvokeAsync(() =>
                     {
-                        DisplayImage = kl;
+                        BildAnzeigen(kl, path, scharf: false);
                     });
                 }
 
@@ -2607,6 +2708,11 @@ namespace TestImage
 
                 // Bewertung erst NACH dem Anzeigen – siehe AufgabeViewModel.Bildbewertung.cs.
                 await BewerteAusVorschauAsync(path, kl);
+
+                if (LadelaufVeraltet(path))
+                {
+                    return;
+                }
 
                 // Künstliche Verzögerung, damit man den Fortschritt sieht
                 //await Task.Delay(20);
@@ -2616,9 +2722,14 @@ namespace TestImage
                     ? vorrat!.Gross
                     : await Task.Run(() => MieneServices.CreateBitmap(path, decodeWidth, decodeHeight));
 
+                if (LadelaufVeraltet(path))
+                {
+                    return;
+                }
+
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
-                    DisplayImage = gr;
+                    BildAnzeigen(gr, path, scharf: true);
                 });
 
                 // In Originalgrösse die volle Auflösung nachreichen.
@@ -2700,6 +2811,13 @@ namespace TestImage
 
                 //PrüfungLäuft = false;
 
+                // Halt vor der Dateiprüfung: Sie liest die ganze Datei und lohnt nur
+                // für das Bild, bei dem man stehengeblieben ist.
+                if (LadelaufVeraltet(path))
+                {
+                    return;
+                }
+
                 PrüfungLäuft = true;
                 try
                 {
@@ -2712,6 +2830,11 @@ namespace TestImage
                     IsBildNullDatei = r.IstNullDatei;
                     ErkanntesFormat = r.DetektiertesFormat;
                     SetzeHeaderText(path, r.HeaderPasst, r.DetektiertesFormat);
+
+                    // Nach der Dateiprüfung: Die Datei liegt jetzt im Cache von Windows,
+                    // und es werden nur Kopf und Metadaten gelesen, keine Pixel.
+                    var exif = await Task.Run(() => Bildersuche.MetadatenPruefer.LiesExifLage(path));
+                    SetzeExifBefund(exif);
 
                     Debug.WriteLine($"Header={r.HeaderPasst}, Frame={r.HatFrame}, " +
                                     $"Korrupt={r.DownloadKorrupt}, Null={r.IstNullDatei}, Format={r.DetektiertesFormat}");
@@ -2738,28 +2861,17 @@ namespace TestImage
 
             }
 
+            // Das Bild steht — ab hier darf CLIP im Hintergrund nachladen.
+            _erstesBildAngezeigt = true;
+            StarteClipVorladen();
+
             // Nachziehen, wenn die Auswahl während des Ladens weitergewandert ist.
             //
-            // Der Befehl lässt keine zwei Durchläufe nebeneinander zu: Solange einer
-            // läuft, meldet CanExecute false, und der SelectionChanged-Trigger der
-            // Miniaturleiste läuft ins Leere. Das angeklickte Bildchen ist dann zwar
-            // ausgewählt, geladen wird es aber nie — angezeigt bleibt das vorige. Ohne
-            // Häkchen fällt das kaum auf, weil ein Durchlauf nur Millisekunden dauert;
-            // mit CHK_BildPrüfen kommt die Dateiprüfung dazu, und das Fenster, in dem
-            // Klicks verschluckt werden, wird gross genug zum Danebenklicken.
-            //
-            // Die Pfeiltasten sind davon nie betroffen: Ihre Befehle hängen an
-            // PrüfungLäuft und sind währenddessen ohnehin gesperrt.
-            //
-            // Nicht awaiten und über den Dispatcher nachgestellt: Erst wenn diese
-            // Methode zurückgekehrt ist, gilt der Durchlauf als beendet und CanExecute
-            // wieder als true — ein Aufruf von hier aus liefe sonst in dieselbe Sperre.
-            if (SelectedBildchen?.BName is string inzwischenGewählt && inzwischenGewählt != path)
-            {
-                _ = Application.Current.Dispatcher.InvokeAsync(
-                    () => CommandExecuteKleinesBildGrossesBildLadenCommand.Execute(null),
-                    System.Windows.Threading.DispatcherPriority.Background);
-            }
+            // Ohne das bliebe ein Bildchen, das während eines Durchlaufs angeklickt
+            // oder mit den Pfeilen erreicht wurde, zwar ausgewählt, geladen würde es
+            // aber nie — angezeigt bliebe das vorige. Siehe
+            // AufgabeViewModel.Schnellblättern.cs.
+            NachziehenFallsAuswahlGewechselt(path);
         }
 
         // HeaderPasstZurErweiterung ist entfallen. Eine zweite Eigenschaft fast gleichen
@@ -2778,7 +2890,7 @@ namespace TestImage
         /// <summary>
         /// Das grosse Bild. <c>null</c>, solange keines geladen ist — etwa wenn ein Filter
         /// alles ausblendet. Der Kontur-Zweig prüft darauf, AnzeigeBild ist ebenfalls
-        /// nullable; nur die Deklaration behauptete bisher das Gegenteil.
+        /// nullable.
         /// </summary>
         [ObservableProperty]
         public partial BitmapSource? DisplayImage { get; set; }
@@ -2789,11 +2901,8 @@ namespace TestImage
         /// <summary>
         /// Stufen des Bildladens für PGB_BildLadenStufen.
         ///
-        /// <b>Vier echte Stufen, in beiden Zweigen dieselben.</b> Vorher lief die Zählung
-        /// bis 7, während der Balken auf 6 begrenzt war — und dazwischen fehlten 3 bis 6
-        /// ganz. Die gehörten zu den fünf einzelnen Prüfaufrufen, die inzwischen ein
-        /// einziger <c>PruefeBildDatei</c> erledigt; die Stufen verschwanden mit ihnen,
-        /// die Zählung blieb stehen.
+        /// <b>Vier echte Stufen, in beiden Zweigen dieselben.</b> Die Dateiprüfung ist
+        /// eine einzige Stufe, weil <c>PruefeBildDatei</c> sie in einem Aufruf erledigt.
         ///
         /// Als benannte Werte statt blosser Zahlen, damit <c>Maximum</c> in der XAML und
         /// die Zuweisungen hier nicht wieder auseinanderlaufen.
@@ -3963,7 +4072,7 @@ namespace TestImage
             AufgabenView.Refresh();
 
             // Nicht über UpdateAlleBilderVerschoben: Das schaltet auch den roten
-            // Hintergrund, und der gehört bisher allein zu kein_Fav. Begründung des
+            // Hintergrund, und der gehört allein zu kein_Fav. Begründung des
             // Nachmeldens dort.
             CommandExecuteAlleBilderNeuEinlesenCommand.NotifyCanExecuteChanged();
 
@@ -4148,9 +4257,8 @@ namespace TestImage
             int zähler = 0;
             CountInnerZählerTest = 1;
 
-            // Früher stand hier „if (MultiByteParallelGleichheit)" ohne else — ohne Multi
-            // lief gar nichts. Die Checkbox steuert jetzt nur noch, wie viele Dateien
-            // gleichzeitig gelesen werden: Laut ihrem Tooltip lohnt Parallelität nur bei
+            // Läuft immer; die Checkbox steuert nur, wie viele Dateien gleichzeitig
+            // gelesen werden: Laut ihrem Tooltip lohnt Parallelität nur bei
             // einer schnellen Platte, auf einer langsamen liest eine nach der anderen.
             {
                 //  return;
@@ -4428,6 +4536,30 @@ namespace TestImage
         /// <summary>True, wenn sich die Bilderliste seither geändert hat (Cache verwerfen).</summary>
         private bool _bildListeVeraltet;
 
+        /// <summary>
+        /// Kacheln, die das Kachel-Panel gerade zeigt. Die Ladeschleife nimmt sie vor der
+        /// übrigen Reihe — wer beim Überfliegen weit scrollt, soll dort Bilder sehen und
+        /// nicht warten, bis die Schleife von der Startstelle aus angekommen ist. Nur im
+        /// UI-Faden benutzt: Schleife und Panel laufen beide dort.
+        /// </summary>
+        private readonly System.Collections.Generic.Queue<Bildersuche.BildListeItem> _bildListeVorrang = new();
+
+        /// <summary>
+        /// Meldet die Kacheln der sichtbaren Zeilen. Ersetzt die vorige Meldung: Was aus dem
+        /// Sichtfenster gescrollt ist, hat keinen Vorrang mehr.
+        /// </summary>
+        internal void BildListeSichtbareMelden(System.Collections.Generic.IEnumerable<Bildersuche.BildListeItem> sichtbar)
+        {
+            _bildListeVorrang.Clear();
+            foreach (var kachel in sichtbar)
+            {
+                if (kachel.Thumb is null)
+                {
+                    _bildListeVorrang.Enqueue(kachel);
+                }
+            }
+        }
+
         // Beim Schließen (Button, Klick außerhalb, Kachelklick) das Befüllen abbrechen.
         partial void OnIsBildListeOffenChanged(bool value)
         {
@@ -4473,6 +4605,7 @@ namespace TestImage
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteDublettenCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteSchemaAehnlichCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteFavSortierenCommand))]
+        [NotifyCanExecuteChangedFor(nameof(CommandExecuteUebersichtCommand))]
         public partial bool SerieSucheLaeuft { get; set; }
 
         /// <summary>Die erkannten Begriffe des aktuellen Bildes (z. B. „Blume 34 %").</summary>
@@ -4630,6 +4763,66 @@ namespace TestImage
         public partial bool SortierenWieExplorer { get; set; }
 
         /// <summary>
+        /// True = CLIP lädt im Hintergrund, sobald das erste Bild steht. Die erste Suche
+        /// oder Analyse wartet dann nicht mehr auf den Modellstart; dafür liegen die
+        /// Modelle ab da im Speicher, auch wenn die Sitzung sie nie braucht.
+        /// </summary>
+        [ObservableProperty]
+        public partial bool ClipVorladen { get; set; }
+
+        /// <summary>Gesetzt, sobald ein Bild fertig angezeigt ist — vorher wird nicht vorgeladen.</summary>
+        private bool _erstesBildAngezeigt;
+
+        private bool _clipVorladenGestartet;
+
+        partial void OnClipVorladenChanged(bool value)
+        {
+            Einstellungen.ClipVorladen = value;
+
+            // Mitten in der Sitzung eingeschaltet: nicht bis zum nächsten Bild warten.
+            // Beim Laden im Konstruktor steht noch kein Bild, dort greift erst der
+            // Aufruf am Ende des Bildladens.
+            if (value && _erstesBildAngezeigt)
+            {
+                StarteClipVorladen();
+            }
+        }
+
+        /// <summary>
+        /// Startet das Vorladen einmal je Sitzung, ohne darauf zu warten.
+        ///
+        /// Erst nach dem ersten Bild: Sonst stritte der Modellstart beim Programmstart
+        /// mit dem Einlesen des Ordners um Platte und Rechenzeit. Still, ohne ClipLaedt
+        /// und Statuszeile — es hat ja niemand danach gefragt. Wer währenddessen eine
+        /// Suche startet, läuft in StelleClipBereitAsync auf das Gate in
+        /// StelleSicherGeladenAsync, bekommt dort den Hinweis und wartet nur den Rest ab.
+        /// </summary>
+        private void StarteClipVorladen()
+        {
+            if (!ClipVorladen || _clipVorladenGestartet || _bildAnalyse.Bereit)
+            {
+                return;
+            }
+
+            _clipVorladenGestartet = true;
+            _ = VorladenAsync();
+
+            async Task VorladenAsync()
+            {
+                try
+                {
+                    var uhr = Stopwatch.StartNew();
+                    bool bereit = await _bildAnalyse.StelleSicherGeladenAsync();
+                    Debug.WriteLine($"[CLIP] Vorladen: {(bereit ? "bereit" : "keine Modelle")} nach {uhr.ElapsedMilliseconds} ms");
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine(ex);
+                }
+            }
+        }
+
+        /// <summary>
         /// Stellt die Weise für alle künftig erzeugten Vergleicher um, hält sie für die
         /// nächste Sitzung fest und sortiert die Ansicht sofort neu.
         /// </summary>
@@ -4758,15 +4951,27 @@ namespace TestImage
             string anzeigeName = chipText.Contains("  ")
                 ? chipText.Substring(0, chipText.LastIndexOf("  "))
                 : chipText;
-            string englisch = BegriffeAufDeutsch
-                ? _letzteBegriffe.FirstOrDefault(b => BegriffUebersetzer.ZuDeutsch(b.Word) == anzeigeName).Word ?? anzeigeName
-                : anzeigeName;
 
-            string? ordner = Path.GetDirectoryName(SelectedBildchen?.BName);
+            // Eine Kachel der Begriffsübersicht trägt ihren englischen Begriff selbst. Die
+            // Chips dagegen gehören zum zuletzt analysierten Bild (_letzteBegriffe), und
+            // dessen Begriffe enthalten den Übersichtsbegriff meist nicht.
+            string englisch = SuchErgebnisse.FirstOrDefault(e => e.IstBegriff && e.DateiName == anzeigeName)?.Begriff
+                ?? (BegriffeAufDeutsch
+                    ? _letzteBegriffe.FirstOrDefault(b => BegriffUebersetzer.ZuDeutsch(b.Word) == anzeigeName).Word ?? anzeigeName
+                    : anzeigeName);
+
+            // Geladener Ordner, nicht der des gewählten Bildes — dieselbe Regel wie bei
+            // der Übersicht, Begründung bei CanExecuteOrdnerEineEbeneHoch.
+            string? ordner = GeladenerOrdner() ?? Path.GetDirectoryName(SelectedBildchen?.BName);
             if (string.IsNullOrEmpty(ordner))
             {
                 return;
             }
+
+            // Das Suchfeld zeigt, wonach die Liste sucht. Mit Leerzeichen am Ende, damit
+            // keine Vorschlagsliste aufklappt (siehe OnSucheTextChanged) — wie bei
+            // CommandExecuteVorschlagGewaehlt.
+            SucheText = anzeigeName + " ";
 
             // Auch hier: Sobald gesucht wird, gehört der Platz den Ergebnissen.
             SchliesseIndexOrdnerKarte();
@@ -5310,22 +5515,86 @@ namespace TestImage
                 zeilen.Add(eintraege.GetRange(i, Math.Min(BildListeSpalten, eintraege.Count - i)));
             }
             BildListeZeilen = zeilen;
+            _bildListeVorrang.Clear(); // Meldungen beziehen sich auf die alten Kacheln
 
             // 2) Aktuelles Bild markieren und Zielzeile setzen.
             MarkiereAktuellesBild();
 
-            // 3) Miniaturen im Hintergrund nachladen und in die bestehenden Kacheln setzen.
+            // 3) Was die Miniaturleiste schon dekodiert hat, liegt im gemeinsamen Cache und
+            //    wird hier ohne Fadenwechsel übernommen. Nur der Rest geht in den
+            //    Hintergrund — sonst liefe die Schleife samt Wartepausen auch über lauter
+            //    Treffer, und der Ladebalken stünde, obwohl nichts zu laden ist.
+            var fehlendeStellen = new System.Collections.Generic.List<int>();
+            for (int i = 0; i < eintraege.Count; i++)
+            {
+                if (CLconverterStringZuKleinemImage.TryHoleAusCache(eintraege[i].Bild.BName, out var vorhanden))
+                {
+                    eintraege[i].Thumb = vorhanden;
+                }
+                else
+                {
+                    fehlendeStellen.Add(i);
+                }
+            }
+
+            // Vom aktuellen Bild aus nach aussen laden: Das Panel springt zu dessen Zeile,
+            // und auf einer langsamen Platte soll genau dort zuerst etwas erscheinen —
+            // nicht erst, wenn alle Bilder davor durch sind.
+            int aktuellStelle = Math.Max(0, bilder.IndexOf(SelectedBildchen!));
+            var fehlend = fehlendeStellen
+                .OrderBy(i => Math.Abs(i - aktuellStelle))
+                .Select(i => eintraege[i])
+                .ToList();
+
+            if (fehlend.Count == 0)
+            {
+                _bildListeGeladen = true;
+                _bildListeVeraltet = false;
+                return;
+            }
+
+            // 4) Fehlende Miniaturen im Hintergrund nachladen und in die Kacheln setzen.
+            //    Was das Panel gerade zeigt, kommt vor der Reihe dran (_bildListeVorrang).
             BildListeLaedt = true;
             try
             {
                 const int batch = 24;
-                for (int i = 0; i < eintraege.Count; i++)
+                var erledigt = new System.Collections.Generic.HashSet<Bildersuche.BildListeItem>();
+                int naechster = 0;
+                int geladen = 0;
+
+                while (true)
                 {
                     token.ThrowIfCancellationRequested();
-                    var eintrag = eintraege[i];
+
+                    Bildersuche.BildListeItem? eintrag = null;
+                    while (eintrag is null && _bildListeVorrang.Count > 0)
+                    {
+                        var kandidat = _bildListeVorrang.Dequeue();
+                        if (kandidat.Thumb is null && !erledigt.Contains(kandidat))
+                        {
+                            eintrag = kandidat;
+                        }
+                    }
+
+                    while (eintrag is null && naechster < fehlend.Count)
+                    {
+                        var kandidat = fehlend[naechster++];
+                        if (!erledigt.Contains(kandidat))
+                        {
+                            eintrag = kandidat;
+                        }
+                    }
+
+                    if (eintrag is null)
+                    {
+                        break;
+                    }
+
+                    erledigt.Add(eintrag);
                     eintrag.Thumb = await Task.Run(() => LadeThumb(eintrag.Bild.BName), token);
 
-                    if ((i + 1) % batch == 0)
+                    if (++geladen % batch == 0)
                     {
                         await Task.Delay(1, token);
                     }
@@ -5539,8 +5808,7 @@ namespace TestImage
                 IndexAnzahlText = $"{anzahl} Bilder im Index";
 
                 // Ordner ins Verzeichnis aufnehmen bzw. auffrischen. Grundlage für die
-                // Suche über mehrere Ordner — und ersetzt den bisher fest verdrahteten
-                // Text „indexiert 1/1 Ordner".
+                // Suche über mehrere Ordner und für die Ordnerzahl in den Einstellungen.
                 Bildersuche.IndexOrdnerVerzeichnis.Merke(ordner, anzahl);
                 AktualisiereIndexOrdner();
 
@@ -5636,6 +5904,15 @@ namespace TestImage
         private void CommandExecuteFilterPopoverToggle()
         {
             IsIndexPopoverOffen = !IsIndexPopoverOffen;
+        }
+
+        /// <summary>
+        /// Klappt die Filter-Karte über ihren eigenen Knopf in der Kopfzeile ein.
+        /// </summary>
+        [RelayCommand]
+        private void CommandExecuteFilterPopoverSchliessen()
+        {
+            IsIndexPopoverOffen = false;
         }
 
         /// <summary>
@@ -5783,10 +6060,9 @@ namespace TestImage
 
             SuchWortHinweisWoerter = string.Join(", ", unbekannt.Select(w => $"„{w}“"));
 
-            // Der Vorbehalt von früher ist weg: Ein Wort, das im Englischen genauso heisst
-            // — Sofa, Hotel, Taxi —, steht im CLIP-Vokabular und wird gar nicht mehr
-            // gemeldet. Die englische Wortliste, die dafür fehlte, lag die ganze Zeit
-            // neben dem Modell.
+            // Ein Wort, das im Englischen genauso heisst — Sofa, Hotel, Taxi —, steht im
+            // CLIP-Vokabular und wird gar nicht erst gemeldet. Die englische Wortliste
+            // dafür liegt neben dem Modell.
             SuchWortHinweisText = unbekannt.Count == 1
                 ? " versteht die Suche nicht — es trägt nichts zum Ergebnis bei."
                 : " versteht die Suche nicht — sie tragen nichts zum Ergebnis bei.";
@@ -5842,7 +6118,9 @@ namespace TestImage
             CommandExecuteTrefferUebernehmenCommand?.NotifyCanExecuteChanged();
         }
 
-        private bool CanExecuteTrefferUebernehmen() => SuchErgebnisse.Count > 0;
+        // Nicht bei der Begriffsübersicht: Deren Kacheln stehen für Begriffe, ihre
+        // Beispielbilder als Liste zu übernehmen ergäbe nichts.
+        private bool CanExecuteTrefferUebernehmen() => SuchErgebnisse.Count > 0 && !SuchErgebnisse[0].IstBegriff;
 
         [RelayCommand(CanExecute = nameof(CanExecuteTrefferUebernehmen))]
         private void CommandExecuteTrefferUebernehmen()
@@ -5898,9 +6176,9 @@ namespace TestImage
                 else if (File.Exists(treffer.Path))
                 {
                     // Treffer aus einem anderen Ordner. Der Index umfasst mehrere Ordner,
-                    // ocAufgabens aber immer nur den gerade geladenen — solche Treffer
-                    // fielen hier bisher stillschweigend heraus, und genau deshalb kamen
-                    // nicht alle Bilder in der Liste an. Für sie wird ein Eintrag angelegt.
+                    // ocAufgabens aber immer nur den gerade geladenen. Ohne eigenen
+                    // Eintrag fielen solche Treffer stillschweigend heraus, und nicht alle
+                    // Bilder kämen in der Liste an.
                     behalten.Add(new MeinBildchen { BName = treffer.Path, BildFürLinks = false });
                 }
 
@@ -6036,8 +6314,16 @@ namespace TestImage
         /// </summary>
         private static ImageSource? LadeThumb(string pfad) => MiniaturLader.Dekodiere(pfad);
 
-        [RelayCommand]
-        private void CommandExecuteUebersicht()
+        private bool CanExecuteUebersicht() => AktuellerOrdnerIndiziert && !SerieSucheLaeuft;
+
+        /// <summary>
+        /// Begriffsübersicht: je CLIP-Begriff des Ordners eine Kachel mit Beispielbild und
+        /// Häufigkeit, die häufigsten zuerst. Ein Klick auf eine Kachel sucht alle Bilder
+        /// mit diesem Begriff (<see cref="CommandExecuteTrefferGewählt"/>) — erst sehen,
+        /// was es gibt, dann zugreifen.
+        /// </summary>
+        [RelayCommand(CanExecute = nameof(CanExecuteUebersicht), IncludeCancelCommand = true)]
+        private async Task CommandExecuteUebersicht(CancellationToken token)
         {
             string? pfad = SelectedBildchen?.BName;
             if (string.IsNullOrEmpty(pfad))
@@ -6053,65 +6339,132 @@ namespace TestImage
                 return;
             }
 
-            string cache = Path.Combine(ordner, BildAnalyseService.CacheDateiName);
+            SucheStatus = "Begriffe des Ordners werden gezählt …";
+            SerieFortschritt = 0;
+            SerieIndeterminate = true;
+            SerieSucheLaeuft = true;
+
+            try
+            {
+                // Indexdatei und Beispielbilder kommen von der Platte — nicht im UI-Faden.
+                string cache = Path.Combine(ordner, BildAnalyseService.CacheDateiName);
+                var zählung = await Task.Run(() => ZähleBegriffe(cache), token);
+
+                if (zählung is null)
+                {
+                    SucheStatus = "Kein Index vorhanden – erst den Ordner indexieren.";
+                    return;
+                }
+
+                var (begriffe, bilder) = zählung.Value;
+                if (bilder == 0)
+                {
+                    SucheStatus = "Index ist leer.";
+                    return;
+                }
+
+                ErgebnisseSindSchemaAehnlich = false;   // Übersicht: nicht der Schema-Slider
+                LeereTrefferCache();
+                SuchErgebnisse.Clear();
+                _letzteFrage = "";
+                SerieIndeterminate = false;
+
+                for (int i = 0; i < begriffe.Count; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+
+                    var (begriff, anzahl, beispiel) = begriffe[i];
+                    var thumb = await Task.Run(() => LadeThumb(beispiel), token);
+
+                    SuchErgebnisse.Add(new SuchErgebnis
+                    {
+                        Path = beispiel,
+                        DateiName = BegriffeAufDeutsch ? BegriffUebersetzer.ZuDeutsch(begriff) : begriff,
+                        ProzentText = $"{anzahl}×",
+                        Thumb = thumb,
+                        Begriff = begriff
+                    });
+
+                    SerieFortschritt = (int)((i + 1) * 100.0 / begriffe.Count);
+                }
+
+                SucheStatus = $"Übersicht: {begriffe.Count} Begriffe in {bilder} Bildern – "
+                    + "eine Kachel zeigt alle Bilder mit ihrem Begriff.";
+            }
+            catch (OperationCanceledException)
+            {
+                SucheStatus = "Übersicht abgebrochen.";
+            }
+            finally
+            {
+                SerieSucheLaeuft = false;
+                CommandExecuteTrefferUebernehmenCommand?.NotifyCanExecuteChanged();
+            }
+        }
+
+        /// <summary>
+        /// Zählt die Begriffe der Indexdatei und merkt je Begriff ein Beispielbild.
+        /// <c>null</c>, wenn es die Datei nicht gibt.
+        /// </summary>
+        private static (System.Collections.Generic.List<(string Begriff, int Anzahl, string Beispiel)> Begriffe, int Bilder)?
+            ZähleBegriffe(string cache)
+        {
             if (!File.Exists(cache))
             {
-                SucheStatus = "Kein Index vorhanden – erst den Ordner indexieren.";
-                return;
+                return null;
             }
 
             var index = new ImageMatching.Core.ImageIndex(new ImageMatching.Cnn.CnnDescriptor());
             index.Load(cache, nurAusDiesemOrdner: true);
-            if (index.Count == 0)
-            {
-                SucheStatus = "Index ist leer.";
-                return;
-            }
 
-            // Concepts zählen + je Begriff ein Beispielbild merken.
-            var stats = new System.Collections.Generic.Dictionary<string, (int Count, string ExamplePath)>(StringComparer.OrdinalIgnoreCase);
+            var stats = new System.Collections.Generic.Dictionary<string, (int Anzahl, string Beispiel)>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in index.Entries)
             {
                 foreach (string concept in entry.Concepts)
                 {
-                    if (!stats.ContainsKey(concept))
-                    {
-                        stats[concept] = (1, entry.Path);
-                    }
-                    else
-                    {
-                        stats[concept] = (stats[concept].Count + 1, stats[concept].ExamplePath);
-                    }
+                    stats[concept] = stats.TryGetValue(concept, out var bisher)
+                        ? (bisher.Anzahl + 1, bisher.Beispiel)
+                        : (1, entry.Path);
                 }
             }
 
-            var sortiert = stats
-                .OrderByDescending(kv => kv.Value.Count)
+            var begriffe = stats
+                .OrderByDescending(kv => kv.Value.Anzahl)
+                .Select(kv => (kv.Key, kv.Value.Anzahl, kv.Value.Beispiel))
                 .ToList();
 
-            ErgebnisseSindSchemaAehnlich = false;   // Übersicht: nicht der Schema-Slider
-            LeereTrefferCache();
-            SuchErgebnisse.Clear();
+            return (begriffe, index.Count);
+        }
 
-            foreach (var kv in sortiert)
+        /// <summary>
+        /// Klick auf eine Trefferkachel. Eine Kachel der Begriffsübersicht steht für alle
+        /// Bilder mit ihrem Begriff und startet die Begriffsuche; jede andere öffnet ihr Bild.
+        /// </summary>
+        [RelayCommand]
+        private void CommandExecuteTrefferGewählt(SuchErgebnis? treffer)
+        {
+            if (treffer is null)
             {
-                string begriff = kv.Key;
-                int count = kv.Value.Count;
-                string beispiel = kv.Value.ExamplePath;
-                string anzeige = BegriffeAufDeutsch ? BegriffUebersetzer.ZuDeutsch(begriff) : begriff;
-                var erg = new SuchErgebnis
-                {
-                    Path = beispiel,
-                    DateiName = anzeige,
-                    ProzentText = $"{count}×",
-                    Thumb = LadeThumb(beispiel)
-                };
-                SuchErgebnisse.Add(erg);
+                return;
             }
 
-            SucheStatus = $"Übersicht: {sortiert.Count} Begriffe in {index.Count} Bildern.";
-            _letzteFrage = "";
-            CommandExecuteTrefferUebernehmenCommand?.NotifyCanExecuteChanged();
+            if (treffer.IstBegriff)
+            {
+                // Erst wenn die Übersicht fertig ist: Sonst schrieben beide Läufe zugleich
+                // in die Trefferliste.
+                if (!CommandExecuteUebersichtCommand.IsRunning
+                    && CommandExecuteBegriffSucheCommand.CanExecute(treffer.DateiName))
+                {
+                    CommandExecuteBegriffSucheCommand.Execute(treffer.DateiName);
+                }
+
+                return;
+            }
+
+            if (CommandExecuteTrefferOeffnenCommand.CanExecute(treffer.Path))
+            {
+                CommandExecuteTrefferOeffnenCommand.Execute(treffer.Path);
+            }
         }
 
         private bool CanExecuteDubletten()
@@ -6347,6 +6700,7 @@ namespace TestImage
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteErweiterteSerieSucheCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteDublettenCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteFavSortierenCommand))]
+        [NotifyCanExecuteChangedFor(nameof(CommandExecuteUebersichtCommand))]
         public partial bool AktuellerOrdnerIndiziert { get; set; }
 
         /// <summary>
@@ -6669,7 +7023,7 @@ namespace TestImage
         /// 1. Pfad steht so in der Liste → unverändert übernehmen.
         /// 2. Pfad nicht, aber der Dateiname → das Bild wurde verschoben; der Treffer
         ///    bekommt den aktuellen Pfad und bleibt damit anklickbar.
-        /// 3. Weder noch → die Datei ist fort. Weglassen; sie erschien bisher als
+        /// 3. Weder noch → die Datei ist fort. Weglassen, sonst erscheint sie als
         ///    schwarzes, leeres Kästchen in den Ergebnissen.
         /// </summary>
         /// <param name="nurAusListe">
@@ -6823,9 +7177,8 @@ namespace TestImage
 
             // Vorausladen mit fester Fenstergrösse.
             //
-            // Bisher wurde je Bild ein Task gestartet und sofort abgewartet – also
-            // nacheinander, ein Kern. Jetzt laufen bis zu ProcessorCount Dekodierungen
-            // gleichzeitig, abgewartet wird aber weiterhin streng der Reihe nach.
+            // Bis zu ProcessorCount Dekodierungen laufen gleichzeitig, abgewartet wird
+            // aber streng der Reihe nach.
             //
             // Die Reihenfolge ist hier kein Schönheitsfehler, sondern die Zusage: Der
             // Kandidatensatz ist absteigend sortiert, die besten Treffer sollen zuerst

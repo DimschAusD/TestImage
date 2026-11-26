@@ -516,9 +516,8 @@ namespace TestImage
 
             // Was im Speicher liegt, sofort zeigen — ohne die Datei zu befragen.
             //
-            // Vorher stand hier IstAktuell, und das macht ein FileInfo auf das Bild:
-            // Grösse und Änderungszeit, im UI-Faden, bei jedem Bildwechsel. Geprüft wird
-            // weiterhin, nur eben im Nachlauf. Der Preis ist, dass ein Text zu einem
+            // Kein IstAktuell hier: Das macht ein FileInfo auf das Bild — Grösse und
+            // Änderungszeit, im UI-Faden, bei jedem Bildwechsel. Geprüft wird im Nachlauf. Der Preis ist, dass ein Text zu einem
             // inzwischen bearbeiteten Bild kurz sichtbar bleibt, bis der Nachlauf ihn
             // ersetzt; ihn dafür jedes Mal hinter einem „wird gelesen …" zu verstecken
             // wäre der schlechtere Tausch.
@@ -557,9 +556,9 @@ namespace TestImage
             {
                 await Task.Delay(350, token).ConfigureAwait(true);
 
-                // Passt der gespeicherte Text noch zum Stand der Datei? Diese Frage stand
-                // früher im UI-Faden vor dem Anzeigen; sie kostet ein FileInfo, also einen
-                // Plattenzugriff, und wird deshalb hier gestellt — nach der Wartezeit, auf
+                // Passt der gespeicherte Text noch zum Stand der Datei? Die Frage kostet
+                // ein FileInfo, also einen Plattenzugriff, und gehört deshalb nicht in den
+                // UI-Faden vor das Anzeigen, sondern hierher — nach der Wartezeit, auf
                 // einem Hintergrundfaden und nur für das Bild, bei dem man stehen bleibt.
                 //
                 // Stimmt er, ist nichts zu tun: Angezeigt wird er schon.

@@ -182,14 +182,12 @@ namespace TestImage
         /// selbst auf – auch dann, wenn das Element am Listenende gar nicht mittig
         /// stehen kann, denn dort ist der geklemmte Zielwert nach einem Durchgang erreicht.
         ///
-        /// Vorher gab es zwei feste Vorräte, 1 bei kurzer und 3 bei weiter Strecke. Das
-        /// war zu knapp und genau die Ursache dafür, dass die Leiste zwar rollte, aber
-        /// neben dem gesuchten Bild stehen blieb: Bei Pixel-Virtualisierung ist
-        /// <c>ExtentWidth</c> eine Hochrechnung, die sich mit jedem neu erzeugten Element
-        /// ändert. Ein vorher berechneter Versatz bedeutet danach etwas anderes. War der
-        /// Vorrat aufgebraucht, blieb der Rest stehen — und erst der nächste Klick brachte
-        /// zwei weitere Messungen mit. Deshalb wurde es „nach mehreren Klicks von selbst
-        /// richtig". Jetzt wird nachgemessen, bis es stimmt.
+        /// Kein kleiner fester Vorrat (etwa 1 bei kurzer, 3 bei weiter Strecke): Bei
+        /// Pixel-Virtualisierung ist <c>ExtentWidth</c> eine Hochrechnung, die sich mit
+        /// jedem neu erzeugten Element ändert, und ein vorher berechneter Versatz bedeutet
+        /// danach etwas anderes. Ist der Vorrat aufgebraucht, bleibt die Leiste neben dem
+        /// gesuchten Bild stehen, und erst weitere Klicks holen den Rest nach. Deshalb
+        /// wird nachgemessen, bis es stimmt.
         /// </summary>
         private const int MaxKorrekturen = 10;
 
@@ -555,7 +553,7 @@ namespace TestImage
         /// sie als CommandParameter weiter.
         ///
         /// Ohne Miniatur unter der Maus (leerer Rand) oder mit der Menütaste geöffnet ist
-        /// der Tag leer, und die Befehle nehmen wie bisher das angezeigte Bild.
+        /// der Tag leer, und die Befehle nehmen das angezeigte Bild.
         /// </summary>
         public static readonly DependencyProperty RechtsklickOhneAuswahlProperty =
             DependencyProperty.RegisterAttached(

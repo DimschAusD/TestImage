@@ -8,16 +8,16 @@ namespace TestImage.Bildersuche
     /// Legt Dateien und Ordner in den Papierkorb — und löscht nie still endgültig,
     /// wenn der Papierkorb versprochen war.
     ///
-    /// Vorher lief das über Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile mit
-    /// <c>RecycleOption.SendToRecycleBin</c>. Darunter liegt SHFileOperation mit
-    /// FOF_NOCONFIRMATION: Kann Windows ein Element nicht in den Papierkorb legen, fragt
+    /// Nicht über Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile mit
+    /// <c>RecycleOption.SendToRecycleBin</c>: Darunter liegt SHFileOperation mit
+    /// FOF_NOCONFIRMATION. Kann Windows ein Element nicht in den Papierkorb legen, fragt
     /// es „endgültig löschen?" und beantwortet das selbst mit Ja. Das trifft Dateien,
     /// die grösser sind als der Papierkorb des Laufwerks, Laufwerke, auf denen der
-    /// Papierkorb abgeschaltet ist („Dateien sofort löschen"), und — solange das
-    /// Manifest longPathAware enthielt — alles über 260 Zeichen. Kein Fehler, kein
-    /// Hinweis; die Datei war einfach weg.
+    /// Papierkorb abgeschaltet ist („Dateien sofort löschen"), und — wenn das Manifest
+    /// longPathAware enthält — alles über 260 Zeichen. Kein Fehler, kein Hinweis; die
+    /// Datei ist einfach weg.
     ///
-    /// Hier läuft dasselbe über IFileOperation, mit einem Beobachter dazwischen: Vor
+    /// Deshalb IFileOperation, mit einem Beobachter dazwischen: Vor
     /// jedem Element sagt Windows in PreDeleteItem, ob es in den Papierkorb wandert
     /// (TSF_DELETE_RECYCLE_IF_POSSIBLE). Fehlt das Zeichen und ist endgültiges Löschen
     /// nicht erlaubt, bricht der Beobachter ab — ohne Dialog, das Element bleibt liegen.

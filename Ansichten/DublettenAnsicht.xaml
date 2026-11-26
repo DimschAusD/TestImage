@@ -212,9 +212,8 @@
             </StackPanel>
 
             <!--
-                Aufnahme-Anzeigen. Sie lagen bis hierher im MainWindow und schwebten über
-                allen drei Ansichten. Damit sie hier nicht verschwinden, steht dasselbe
-                Steuerelement auch in dieser Kopfzeile.
+                Aufnahme-Anzeigen. Jede Ansicht trägt ihre eigene IndikatorLeiste, keine
+                schwebt über allen — eine neue Ansicht muss sie selbst einsetzen.
             -->
             <ansichten:IndikatorLeiste
                 x:Name="CTL_Indikatoren"
@@ -721,7 +720,7 @@
                     Ordner sofort neu ein. „Kriterium" bestimmt, WIE verglichen wird, und
                     wirkt erst beim nächsten Suchlauf — ein vorheriges Suchergebnis fällt
                     beim Umschalten allerdings weg, weil es nach dem alten Kriterium
-                    entstanden ist. In einer Reihe nebeneinander war weder das eine noch
+                    entstanden ist. In einer Reihe nebeneinander wäre weder das eine noch
                     das andere zu erkennen — auch nicht, warum die ersten beiden sofort
                     etwas tun und die anderen scheinbar nichts.
                     
@@ -1098,7 +1097,7 @@
                     Grid.Column="2"
                     VerticalAlignment="Center">
                     <!--
-                        Statuszeile ohne Restzeit: die steht jetzt unten direkt neben dem
+                        Statuszeile ohne Restzeit: die steht unten direkt neben dem
                         Balken, sonst stünde dieselbe Angabe zweimal untereinander.
                     -->
                     <Grid x:Name="GRD_StatusZeile">
@@ -1227,9 +1226,9 @@
                             Text="&#xE8C8;" />
                         <!--
                             Beim Öffnen der Ansicht wird der Ordner des angezeigten Bildes
-                            übernommen und sein Inhalt aufgelistet. Über dieser Liste stand
-                            „Gefundene Duplikate" — behauptet war damit ein Ergebnis, das es
-                            noch gar nicht gab. Titel und Zusatz nennen jetzt den Stand.
+                            übernommen und sein Inhalt aufgelistet. Titel und Zusatz nennen
+                            deshalb den Stand: Ein fester Titel „Gefundene Duplikate"
+                            behauptete ein Ergebnis, das es noch gar nicht gibt.
                         -->
                         <TextBlock
                             x:Name="TXT_TrefferTitel"

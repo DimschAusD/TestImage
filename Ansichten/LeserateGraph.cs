@@ -15,8 +15,8 @@ namespace TestImage.Ansichten
     ///
     /// <b>Warum er das Lesen nicht bremst.</b> Der Graph tastet <see cref="Wert"/> in
     /// festem Takt ab (<see cref="Takt"/>) und zeichnet nur dann neu. Ein neuer Wert aus
-    /// dem Dienst setzt bloss die Eigenschaft — kein Neuzeichnen je Meldung, wie es die
-    /// Vorlage aus Verschlüsselung10 tat. Gezeichnet werden höchstens
+    /// dem Dienst setzt bloss die Eigenschaft — kein Neuzeichnen je Meldung.
+    /// Gezeichnet werden höchstens
     /// <see cref="Kapazität"/> Punkte: Ist die Liste voll, werden je zwei Nachbarn zu
     /// einem gemittelt und jeder Punkt fasst ab dann doppelt so viele Proben. So passt
     /// ein Lauf beliebiger Länge immer ganz in die Breite, und die Arbeit je Schlag

@@ -9,9 +9,8 @@ namespace TestImage.Bildersuche
     /// <summary>
     /// Merkt sich, welche Ordner einen CLIP-Index besitzen.
     ///
-    /// Bisher kannte jede Suche genau einen Ordner und lud dessen Indexdatei. Für eine
-    /// Suche über mehrere Ordner braucht es eine Liste — die gab es nirgends; die
-    /// Anzeige „indexiert 1/1 Ordner" war fest verdrahtet.
+    /// Grundlage für die Suche über mehrere Ordner und für die Ordnerzahl in den
+    /// Einstellungen.
     ///
     /// Die Liste liegt neben der Anwendung, nicht bei den Bildern: Sie beschreibt, was
     /// dieser Rechner kennt, und soll beim Verschieben von Bilderordnern nicht
