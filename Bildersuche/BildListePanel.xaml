@@ -116,7 +116,7 @@
                 x:Name="PGB_BildListeLaedt"
                 Height="3"
                 Margin="2,0,2,6"
-                d:Visibility="Collapsed"
+                d:Visibility="Visible"
                 IsIndeterminate="True"
                 Visibility="{Binding BildListeLaedt, Converter={StaticResource CLconverterVisiblityBoolian}}" />
 
@@ -124,18 +124,19 @@
             <ListBox
                 x:Name="LBX_BildListe"
                 MaxHeight="440"
+                d:Visibility="Collapsed"
                 Background="Transparent"
                 BorderThickness="0"
                 ItemTemplate="{StaticResource ZeileTemplate}"
                 ItemsSource="{Binding BildListeZeilen}"
                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                ScrollViewer.ScrollChanged="LBX_BildListe_ScrollChanged"
                 ScrollViewer.VerticalScrollBarVisibility="Auto"
                 SelectedItem="{Binding AktuelleZeile, Mode=TwoWay}"
                 SelectionChanged="LBX_BildListe_SelectionChanged"
                 VirtualizingPanel.IsVirtualizing="True"
                 VirtualizingPanel.ScrollUnit="Pixel"
-                VirtualizingPanel.VirtualizationMode="Recycling"
-                d:Visibility="Collapsed">
+                VirtualizingPanel.VirtualizationMode="Recycling">
 
                 <!--  Keine Zeilen-Markierung: Auswahl zeigen wir pro Kachel (IsAktuell)  -->
                 <ListBox.ItemContainerStyle>
@@ -153,27 +154,132 @@
             </ListBox>
 
             <!--  Nur im XAML-Designer sichtbar: Platzhalter-Raster (Laufzeit: ausgeblendet)  -->
-            <StackPanel Visibility="Collapsed" d:Visibility="Visible">
+            <StackPanel d:Visibility="Visible" Visibility="Collapsed">
                 <StackPanel Orientation="Horizontal">
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FF007ACC" BorderThickness="2" CornerRadius="6" />
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FF007ACC"
+                        BorderThickness="2"
+                        CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal">
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal">
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
-                    <Border Width="104" Height="78" Margin="0,0,4,4" Background="#FF2A2A2A" BorderBrush="#FFDADADA" BorderThickness="1" CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
+                    <Border
+                        Width="104"
+                        Height="78"
+                        Margin="0,0,4,4"
+                        Background="#FF2A2A2A"
+                        BorderBrush="#FFDADADA"
+                        BorderThickness="1"
+                        CornerRadius="6" />
                 </StackPanel>
             </StackPanel>
 

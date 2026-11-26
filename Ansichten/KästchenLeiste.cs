@@ -151,7 +151,7 @@ namespace TestImage.Ansichten
 
             if (feld >= MindestFeldFürKästchen)
             {
-                // Einzelne Kästchen wie bisher: 1 px Luft links und rechts.
+                // Einzelne Kästchen: 1 px Luft links und rechts.
                 for (int i = 0; i < felder.Count; i++)
                 {
                     double links = Math.Round(i * feld) + Abstand / 2;

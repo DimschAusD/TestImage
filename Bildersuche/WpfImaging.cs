@@ -37,7 +37,7 @@ namespace TestImage.Bildersuche
             }
             catch (Exception)
             {
-                // Unlesbar oder unbekanntes Format: dann eben wie bisher voll auspacken,
+                // Unlesbar oder unbekanntes Format: (0, 0) heisst voll auspacken,
                 // die reguläre Ladestrecke meldet den Fehler gleich danach.
                 return (0, 0);
             }

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -26,6 +27,40 @@ namespace TestImage.Bildersuche
         {
             if (e.NewValue is true)
                 ScrolleZurAuswahl();
+        }
+
+        private bool _meldungSteht;
+
+        /// <summary>
+        /// Meldet dem ViewModel die Kacheln der sichtbaren Zeilen, damit die Ladeschleife
+        /// sie vorzieht. Beim Ziehen der Bildlaufleiste kommen Dutzende Ereignisse; gemeldet
+        /// wird einmal, wenn der Faden Luft hat — dann mit der Stelle, an der man steht.
+        /// </summary>
+        private void LBX_BildListe_ScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            if (_meldungSteht) return;
+            _meldungSteht = true;
+
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new System.Action(() =>
+            {
+                _meldungSteht = false;
+                if (DataContext is not AufgabeViewModel vm) return;
+
+                // ContainerFromIndex liefert bei virtualisierten Listen nur für erzeugte
+                // Zeilen einen Behälter — das sind die sichtbaren samt kleinem Vorlauf.
+                var erzeuger = LBX_BildListe.ItemContainerGenerator;
+                var sichtbar = new List<BildListeItem>();
+                for (int i = 0; i < LBX_BildListe.Items.Count; i++)
+                {
+                    if (erzeuger.ContainerFromIndex(i) is not null
+                        && LBX_BildListe.Items[i] is IReadOnlyList<BildListeItem> zeile)
+                    {
+                        sichtbar.AddRange(zeile);
+                    }
+                }
+
+                vm.BildListeSichtbareMelden(sichtbar);
+            }));
         }
 
         /// <summary>Holt die Zeile mit dem gewählten Bild nach dem Layout in den sichtbaren Bereich.</summary>

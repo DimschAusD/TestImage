@@ -606,14 +606,13 @@ namespace TestImage.Bildersuche
             // die Abstände gehen gegen null und die Aufteilung wird verworfen.
             //
             // Der eigene Wert wird dabei ohne Selbstbewertung gemessen — siehe
-            // EigenwertOhneSelbstbewertung. Vorher stand hier
-            // oben.Average(f => maskeA.Pruefe(f)), und das war der Fehler: Ein Muster aus
-            // wenigen Bildern hat deren Motivrauschen eingebacken und erkennt genau diese
-            // Bilder wieder. Gemessen an 19 sortenreinen DeviantArt-Bildern: eigen 0,32
-            // gegen fremd 0,007 — „bewiesen", obwohl alle dasselbe Zeichen tragen. Der
-            // Ordner zerfiel in zwei Muster mit Schwellen von 0,33 und 0,21, die danach
-            // nichts mehr fanden. Mit der Korrektur bleiben 0,04 und −0,01 übrig, und es
-            // bleibt richtigerweise bei einem Muster.
+            // EigenwertOhneSelbstbewertung. Nicht oben.Average(f => maskeA.Pruefe(f)):
+            // Ein Muster aus wenigen Bildern hat deren Motivrauschen eingebacken und
+            // erkennt genau diese Bilder wieder. Gemessen an 19 sortenreinen
+            // DeviantArt-Bildern: eigen 0,32 gegen fremd 0,007 — „bewiesen", obwohl alle
+            // dasselbe Zeichen tragen. Der Ordner zerfiele in zwei Muster mit Schwellen
+            // von 0,33 und 0,21, die danach nichts mehr finden. Ohne Selbstbewertung
+            // bleiben 0,04 und −0,01 übrig, und es bleibt richtigerweise bei einem Muster.
             double aFremd = oben.Average(f => (double)maskeB.Pruefe(f));
             double bFremd = unten.Average(f => (double)maskeA.Pruefe(f));
             double aEigen = EigenwertOhneSelbstbewertung(oben, bereich);
@@ -776,9 +775,8 @@ namespace TestImage.Bildersuche
         /// <summary>
         /// Fehlermeldung des letzten Speicherversuchs; leer, wenn es geklappt hat.
         ///
-        /// Vorher wurde der Fehler nur verschluckt. Die Ansicht meldete dann „Muster
-        /// gelernt", und beim nächsten Start war es weg — ohne dass irgendwo gestanden
-        /// hätte, warum. Ein Lernlauf über hunderte Bilder ist zu teuer, um so zu enden.
+        /// Nicht verschlucken: Sonst meldet die Ansicht „Muster gelernt", und beim
+        /// nächsten Start ist es weg — ohne dass irgendwo stünde, warum. Ein Lernlauf über hunderte Bilder ist zu teuer, um so zu enden.
         /// </summary>
         internal static string LetzterSpeicherFehler { get; private set; } = string.Empty;
 
@@ -908,10 +906,8 @@ namespace TestImage.Bildersuche
 
             // Ohne Muster gibt es nichts zu vergleichen – dann die Datei auch nicht laden.
             //
-            // Vorher wurde jedes Bild des Ordners dekodiert, selbst wenn noch kein
-            // einziges Muster gelernt war. Bei jedem Indexieren lief damit ein
-            // vollständiger zweiter Dekodierdurchlauf über den ganzen Ordner, dessen
-            // Ergebnis sofort verworfen wurde.
+            // Sonst liefe bei jedem Indexieren ein vollständiger zweiter Dekodierdurchlauf
+            // über den ganzen Ordner, dessen Ergebnis sofort verworfen würde.
             if (masken.Count > 0)
             {
                 // Einmal dekodieren, alle Muster gegen dasselbe Bild prüfen. Jedes

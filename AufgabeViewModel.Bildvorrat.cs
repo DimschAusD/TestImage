@@ -86,8 +86,8 @@ namespace TestImage
         {
             // Masse unbekannt (Datei nicht lesbar): nur die Breite vorgeben. Höhe 0 heisst
             // für CreateBitmap „nicht gesetzt", der Decoder hält dann das Seitenverhältnis.
-            // Vorher gingen Breite und Höhe des Monitors beide hinaus, und ein Bild wurde
-            // auf dessen Seitenverhältnis verzerrt.
+            // Gingen Breite und Höhe des Monitors beide hinaus, würde das Bild auf dessen
+            // Seitenverhältnis verzerrt.
             if (originalBreite <= 0 || originalHöhe <= 0)
             {
                 return (monitorBreite, 0);

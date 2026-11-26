@@ -37,6 +37,28 @@ namespace TestImage
             public bool ErklärungEingeklappt { get; set; }
 
             public bool OrdnerKarteEingeklappt { get; set; }
+
+            public bool ClipVorladen { get; set; }
+        }
+
+        /// <summary>
+        /// CLIP gleich nach dem ersten angezeigten Bild im Hintergrund laden statt beim
+        /// ersten Gebrauch. Gehört zum Rechner: ob sich der Speicher lohnt, hängt an ihm.
+        /// </summary>
+        internal static bool ClipVorladen
+        {
+            get => Hole().ClipVorladen;
+            set
+            {
+                var inhalt = Hole();
+                if (inhalt.ClipVorladen == value)
+                {
+                    return;
+                }
+
+                inhalt.ClipVorladen = value;
+                Speichere();
+            }
         }
 
         /// <summary>

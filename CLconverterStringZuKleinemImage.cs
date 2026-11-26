@@ -77,8 +77,8 @@ namespace TestImage
         ///
         /// Einmal erzeugt und eingefroren. Eingefroren, weil ihn auch
         /// <see cref="MiniaturLader"/> braucht — der arbeitet auf Hintergrundfäden, und
-        /// ein nicht eingefrorenes Bild darf den Faden nicht wechseln. Vorher entstand bei
-        /// jedem Aufruf ein neues; nötig war das nie, der Inhalt ist immer derselbe.
+        /// ein nicht eingefrorenes Bild darf den Faden nicht wechseln. Einmal genügt, der
+        /// Inhalt ist immer derselbe.
         /// </summary>
         internal static ImageSource HolePlatzhalter()
             => _platzhalter ??= MachePlatzhalter();

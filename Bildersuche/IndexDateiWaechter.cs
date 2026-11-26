@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Windows;
 using System.Windows.Threading;
 
 namespace TestImage.Bildersuche
@@ -8,13 +9,24 @@ namespace TestImage.Bildersuche
     /// Überwacht einen Ordner darauf, ob seine CLIP-Indexdatei auftaucht oder
     /// verschwindet.
     ///
-    /// Anlass: Wird der Index von Hand gelöscht, merkte die Anwendung das bisher nicht —
-    /// „Schema-ähnlich" blieb verfügbar und lief anschliessend ins Leere, und im
-    /// Ordnerverzeichnis stand der Ordner weiter als vorhanden.
+    /// Ohne ihn bliebe ein von Hand gelöschter Index unbemerkt: „Schema-ähnlich" bliebe
+    /// verfügbar und liefe ins Leere, und im Ordnerverzeichnis stünde der Ordner weiter
+    /// als vorhanden.
     ///
     /// Bewusst nur auf **diese eine Datei**. Ein Wächter über die Bilddateien würde auch
     /// jede Verschiebung melden, die die Anwendung selbst auslöst — bei „alle ins
     /// kein_Fav" wären das hunderte Meldungen, und sie arbeitete gegen sich selbst.
+    ///
+    /// <b>Nur solange die Anwendung vorn ist.</b> Der FileSystemWatcher hält einen offenen
+    /// Handle auf den Ordner. Löschte man im Explorer einen Ordner zwei Ebenen darüber,
+    /// verlangte Windows Administratorrechte: Löschen in den Papierkorb heisst
+    /// Verschieben, und NTFS verweigert das Verschieben eines Ordners, unter dem noch ein
+    /// Handle offen ist („Zugriff verweigert"). Den Bildordner selbst lässt es verschieben
+    /// — deshalb ging es Ebene für Ebene von unten. Am 25.10.2026 mit Directory.Move
+    /// nachgestellt: mit offenem Wächter verweigert, ohne verschoben. Jetzt schliesst er beim
+    /// Wechsel in eine andere Anwendung und öffnet beim Zurückkommen wieder; was sich in
+    /// der Zwischenzeit an der Indexdatei getan hat, verrät der Vergleich mit ihrem Stand
+    /// beim Wegschalten.
     /// </summary>
     internal sealed class IndexDateiWaechter : IDisposable
     {
@@ -31,6 +43,23 @@ namespace TestImage.Bildersuche
         private FileSystemWatcher? _waechter;
         private string? _ordner;
 
+        /// <summary>Die Anwendung ist nicht vorn; der Ordner ist freigegeben.</summary>
+        private bool _pausiert;
+
+        /// <summary>Beim Zurückkommen den Wächter wieder öffnen.</summary>
+        private bool _wiederOeffnen;
+
+        /// <summary>
+        /// Der Wächter liess sich einrichten. Bleibt während der Pause stehen: Was dort
+        /// geschieht, fängt der Vergleich mit <see cref="_standBeiPause"/> auf.
+        /// </summary>
+        private bool _ueberwachbar;
+
+        /// <summary>Stand der Indexdatei beim Wegschalten.</summary>
+        private IndexStand? _standBeiPause;
+
+        private readonly record struct IndexStand(bool Vorhanden, DateTime Geaendert, long Laenge);
+
         /// <summary>
         /// Wird auf dem UI-Faden gerufen, wenn sich am Index etwas getan hat. Als
         /// Eigenschaft statt als Ereignis, damit mehrfaches Zuweisen unschädlich ist.
@@ -44,7 +73,7 @@ namespace TestImage.Bildersuche
         /// muss den Indexstand dann weiter selbst nachsehen, statt sich auf eine Meldung
         /// zu verlassen, die nie kommt.
         /// </summary>
-        internal bool IstAktiv => _waechter != null;
+        internal bool IstAktiv => _ueberwachbar;
 
         internal IndexDateiWaechter()
         {
@@ -58,6 +87,12 @@ namespace TestImage.Bildersuche
                 _sammler.Stop();
                 BeiAenderung?.Invoke();
             };
+
+            if (Application.Current is { } anwendung)
+            {
+                anwendung.Deactivated += BeiDeaktiviert;
+                anwendung.Activated += BeiAktiviert;
+            }
         }
 
         /// <summary>
@@ -73,12 +108,34 @@ namespace TestImage.Bildersuche
 
             _ordner = ordner;
 
-            _waechter?.Dispose();
-            _waechter = null;
+            SchliesseWaechter();
+            _ueberwachbar = false;
+            _wiederOeffnen = false;
+            _standBeiPause = null;
 
             if (string.IsNullOrWhiteSpace(ordner) || !Directory.Exists(ordner))
             {
                 return;
+            }
+
+            // Ordnerwechsel, während die Anwendung hinten ist: Den Handle erst beim
+            // Zurückkommen öffnen, sonst hält er den neuen Ordner genauso fest.
+            if (_pausiert)
+            {
+                _wiederOeffnen = true;
+                _standBeiPause = LiesStand(ordner);
+                return;
+            }
+
+            _ueberwachbar = OeffneWaechter(ordner);
+        }
+
+        /// <returns>False, wenn das Laufwerk keine Überwachung zulässt.</returns>
+        private bool OeffneWaechter(string ordner)
+        {
+            if (!Directory.Exists(ordner))
+            {
+                return false;
             }
 
             try
@@ -98,13 +155,73 @@ namespace TestImage.Bildersuche
                 _waechter.Error += (_, _) => Anstossen();
 
                 _waechter.EnableRaisingEvents = true;
+                return true;
             }
             catch
             {
                 // Netzlaufwerke und manche Wechseldatenträger lassen keine Überwachung zu.
                 // IstAktiv bleibt dann False, und der Aufrufer sieht bei jedem Bildwechsel
                 // selbst nach — siehe PruefeAktuellerOrdnerIndiziert.
-                _waechter = null;
+                SchliesseWaechter();
+                return false;
+            }
+        }
+
+        private void SchliesseWaechter()
+        {
+            _waechter?.Dispose();
+            _waechter = null;
+        }
+
+        private static IndexStand LiesStand(string ordner)
+        {
+            var datei = new FileInfo(Path.Combine(ordner, BildAnalyseService.CacheDateiName));
+            return datei.Exists
+                ? new IndexStand(true, datei.LastWriteTimeUtc, datei.Length)
+                : new IndexStand(false, default, 0);
+        }
+
+        /// <summary>
+        /// Wechsel in eine andere Anwendung — etwa in den Explorer, um den Ordner zu
+        /// löschen. Der Handle muss jetzt los, siehe Klassenbeschreibung.
+        /// </summary>
+        private void BeiDeaktiviert(object? sender, EventArgs e)
+        {
+            _pausiert = true;
+
+            if (_waechter == null || _ordner == null)
+            {
+                return;
+            }
+
+            _standBeiPause = LiesStand(_ordner);
+            SchliesseWaechter();
+            _wiederOeffnen = true;
+        }
+
+        /// <summary>
+        /// Zurück in der Anwendung: Wächter wieder öffnen und nur dann anstossen, wenn sich
+        /// die Indexdatei in der Zwischenzeit verändert hat. Ein Anstoss ohne Anlass
+        /// verwürfe die Suchtreffer, sobald der Ordner keinen Index hat.
+        /// </summary>
+        private void BeiAktiviert(object? sender, EventArgs e)
+        {
+            _pausiert = false;
+
+            if (!_wiederOeffnen || _ordner == null)
+            {
+                return;
+            }
+
+            _wiederOeffnen = false;
+            IndexStand? vorher = _standBeiPause;
+            _standBeiPause = null;
+
+            _ueberwachbar = OeffneWaechter(_ordner);
+
+            if (vorher is { } stand && LiesStand(_ordner) != stand)
+            {
+                Anstossen();
             }
         }
 
@@ -126,8 +243,13 @@ namespace TestImage.Bildersuche
         public void Dispose()
         {
             _sammler.Stop();
-            _waechter?.Dispose();
-            _waechter = null;
+            SchliesseWaechter();
+
+            if (Application.Current is { } anwendung)
+            {
+                anwendung.Deactivated -= BeiDeaktiviert;
+                anwendung.Activated -= BeiAktiviert;
+            }
         }
     }
 }

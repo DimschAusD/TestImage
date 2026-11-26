@@ -71,8 +71,8 @@ namespace TestImage
             // Die Ordnerzahlen im Bereichsmenü hängen an dieser Liste.
             AktualisiereSuchbereichText();
 
-            // Die Kopfzeile der Einstellungen zeigte bisher einen festen Text
-            // („indexiert 1/1 Ordner"), unabhängig von der Wirklichkeit.
+            // Kopfzeile der Einstellungen: aus der Liste und dem tatsächlich Vorhandenen
+            // gezählt, nie als fester Text.
             int vorhanden = IndexOrdnerVerzeichnis.AnzahlVorhanden();
             IndexOrdnerText = IndexOrdnerListe.Count == 0
                 ? "kein Ordner indexiert"
@@ -127,11 +127,9 @@ namespace TestImage
             if (AktuellerOrdnerIndiziert || IndexLaeuft)
                 return;
 
-            // Index gelöscht, Meldungen blieben stehen.
-            //
-            // Bisher wurde hier nur der Zustand der Befehle nachgezogen — der Knopf
-            // sperrte sich also richtig, während daneben unverändert „Fertig: 293 Bilder
-            // indexiert" stand. Die Texte gehören zu einer Datei, die es nicht mehr gibt.
+            // Index gelöscht: auch die Meldungen zurücksetzen, nicht nur die Befehle.
+            // Sonst sperrt sich der Knopf richtig, während daneben weiter „Fertig: …
+            // Bilder indexiert" steht — zu einer Datei, die es nicht mehr gibt.
             IndexAnzahlText = string.Empty;
             IndexFortschrittText = "Index gelöscht – der Ordner ist nicht mehr indexiert.";
             WasserzeichenStatus = string.Empty;
@@ -373,10 +371,10 @@ namespace TestImage
         /// Anzahl der Ordner, die ein Bereich umfassen würde — ohne den aktuellen Bereich
         /// anzufassen.
         ///
-        /// Vorher setzte diese Funktion <c>Suchbereich</c> kurzzeitig um. Das löste die
-        /// Benachrichtigung für die Beschriftungen aus, die Bindung las sie neu, und dabei
-        /// wurde wieder hier hereingerufen — eine Endlosschleife, die sofort beim Start
-        /// zum Stapelüberlauf führte.
+        /// <c>Suchbereich</c> hier nie kurzzeitig umsetzen: Das löst die Benachrichtigung
+        /// für die Beschriftungen aus, die Bindung liest sie neu, und dabei wird wieder
+        /// hier hereingerufen — eine Endlosschleife, die sofort beim Start zum
+        /// Stapelüberlauf führt.
         /// </summary>
         private int ZaehleOrdner(int bereich) => ErmittleSuchOrdner(bereich).Count;
 
@@ -431,15 +429,13 @@ namespace TestImage
         /// Ordnerzahlen der Menüpunkte berechnen lassen, ohne die Auswahl zu verändern.
         ///
         /// <b>Die Ablagen dieser Anwendung werden mitgesucht</b>, sofern sie indiziert
-        /// sind. Sie standen früher auf einer Ausschlussliste, damit nicht wieder in
-        /// jedem Ergebnis auftaucht, was zuvor aussortiert wurde. Der Ausschluss lief
-        /// jedoch ins Leere und stand zugleich im Weg: In <c>bekannt</c> steht nur, was
-        /// eine Indexdatei besitzt, und die entsteht ausschliesslich dadurch, dass der
-        /// Ordner geladen und ausdrücklich indiziert wurde. Ein <c>kein_Fav</c> kam also
-        /// nie versehentlich hinein — wer es indiziert, will die Nachlese: das noch
-        /// liegengebliebene Bild als Anfrage nehmen und seine schon weggelegten
-        /// Geschwister wiederfinden. Genau die fielen heraus, und der Zweig schrumpfte
-        /// auf den Ausgangsordner zurück.
+        /// sind — keine Ausschlussliste. In <c>bekannt</c> steht nur, was eine Indexdatei
+        /// besitzt, und die entsteht ausschliesslich dadurch, dass der Ordner geladen und
+        /// ausdrücklich indiziert wurde. Ein <c>kein_Fav</c> kommt also nie versehentlich
+        /// hinein — wer es indiziert, will die Nachlese: das noch liegengebliebene Bild
+        /// als Anfrage nehmen und seine schon weggelegten Geschwister wiederfinden. Ein
+        /// Ausschluss nähme genau die heraus, und der Zweig schrumpfte auf den
+        /// Ausgangsordner zurück.
         /// </summary>
         public System.Collections.Generic.List<string> ErmittleSuchOrdner(int bereich)
         {

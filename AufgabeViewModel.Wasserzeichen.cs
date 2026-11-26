@@ -52,9 +52,9 @@ namespace TestImage
         /// Fortschritt des laufenden Wasserzeichen-Vorgangs in Prozent, 0 … 100.
         ///
         /// Lernen und Prüfen melden beide Stück für Stück — dieselben Zahlen, die in der
-        /// Statuszeile stehen. Vorher lief der Balken für beide Vorgänge als Schraffur
-        /// durch: Ein Lernlauf über einen grossen Ordner dauert Minuten, und daran war
-        /// nicht zu erkennen, ob noch ein Viertel oder noch alles vor einem liegt.
+        /// Statuszeile stehen. Keine Schraffur: Ein Lernlauf über einen grossen Ordner
+        /// dauert Minuten, und daran wäre nicht zu erkennen, ob noch ein Viertel oder noch
+        /// alles vor einem liegt.
         /// </summary>
         [ObservableProperty]
         public partial double WasserzeichenFortschritt { get; set; }
@@ -166,14 +166,13 @@ namespace TestImage
         /// <summary>
         /// Ab dieser Ordnergrösse wird vor dem Lernen zurückgefragt.
         ///
-        /// Die Rückfrage stand früher bei 20 und warnte vor <i>zu vielen</i> Bildern —
-        /// mehr aus demselben Ordner machten das Muster angeblich kaum besser. Das ist
-        /// nachgemessen falsch: Die Trennschärfe wächst mit der Wurzel der Bilderzahl,
-        /// und zwar aus einem Ordner schneller (r/√n ≈ 0,010) als über mehrere Künstler
-        /// verteilt (≈ 0,0071). Ein schwaches Zeichen braucht rund 200 Bilder. Die
-        /// Rückfrage riet also von genau dem ab, was hilft.
+        /// Die Rückfrage darf nicht vor <i>zu vielen</i> Bildern warnen: Mehr aus demselben
+        /// Ordner machen das Muster nachgemessen deutlich besser. Die Trennschärfe wächst
+        /// mit der Wurzel der Bilderzahl, und zwar aus einem Ordner schneller
+        /// (r/√n ≈ 0,010) als über mehrere Künstler verteilt (≈ 0,0071). Ein schwaches
+        /// Zeichen braucht rund 200 Bilder.
         ///
-        /// Geblieben ist der einzige echte Einwand: die Wartezeit. Bei 300 Bildern und
+        /// Ihr einziger Grund ist die Wartezeit. Bei 300 Bildern und
         /// „alle Bereiche" sind das gut zwei Minuten — ab da lohnt sich die Frage.
         /// </summary>
         private const int WasserzeichenLernBilderRueckfrage = 300;
@@ -216,9 +215,9 @@ namespace TestImage
             {
                 // Vor dem Dialog setzen, nicht danach. Der Dialog hat eine eigene
                 // Nachrichtenschleife, die Zeile wird also noch gezeichnet — und sie ist die
-                // einzige Rückmeldung, dass der Knopf überhaupt angekommen ist. Vorher stand
-                // hier bis zum Dialogende die Meldung des vorigen Laufs, und wer abbrach,
-                // behielt sie für immer.
+                // einzige Rückmeldung, dass der Knopf überhaupt angekommen ist. Sonst stünde
+                // bis zum Dialogende die Meldung des vorigen Laufs da, und wer abbricht,
+                // behielte sie für immer.
                 WasserzeichenStatus = "Ordner mit Beispielbildern wählen …";
 
                 var dlg = new Microsoft.Win32.OpenFolderDialog
@@ -301,10 +300,10 @@ namespace TestImage
                 });
 
                 // Ein Weg für beides: Trägt der Ordner dasselbe Zeichen wie ein schon
-                // gelerntes Muster, wird dieses ergänzt; sonst entsteht ein neues. Vorher
-                // waren das zwei Knöpfe, und die Wahl dazwischen konnte niemand treffen —
-                // ob der Ordner zu einem vorhandenen Muster passt, weiss man ja erst,
-                // nachdem seine Bilder gelesen sind.
+                // gelerntes Muster, wird dieses ergänzt; sonst entsteht ein neues. Keine
+                // zwei Knöpfe: Die Wahl dazwischen kann niemand treffen — ob der Ordner zu
+                // einem vorhandenen Muster passt, weiss man ja erst, nachdem seine Bilder
+                // gelesen sind.
                 var (musterName, bilder, istNeu, vorherBilder, vorherTrennschaerfe) =
                     await WasserzeichenService.ErgaenzeOderLerneAsync(
                         lernOrdner, name, GewaehlterLernBereich, fortschritt, token);
@@ -520,22 +519,21 @@ namespace TestImage
                 // Auch der Befund-Kasten muss die frischen Ergebnisse bekommen, nicht nur
                 // die Abzeichen auf den Miniaturen.
                 //
-                // Vorher wurden hier ausschliesslich die Abzeichen gesetzt. Der Kasten
-                // liest aber aus _befundeDesOrdners, und das stand noch auf dem Stand vom
-                // Öffnen des Ordners — bei einem erstmals indexierten Ordner also leer.
-                // Deshalb blieb er gleich nach dem Indexieren ohne Musterbild und tauchte
-                // erst auf, wenn die Befunde später wieder von der Platte gelesen wurden.
+                // Der Kasten liest aus _befundeDesOrdners, und das steht sonst noch auf dem
+                // Stand vom Öffnen des Ordners — bei einem erstmals indexierten Ordner also
+                // leer. Er bliebe gleich nach dem Indexieren ohne Musterbild und tauchte
+                // erst auf, wenn die Befunde später wieder von der Platte gelesen werden.
                 _befundeDesOrdners = befunde;
                 AktualisiereWasserzeichenBefundAnzeige();
 
                 // Gezählt wird über die Befunde, nicht über die Bildliste.
                 //
-                // Vorher stand hier WasserzeichenTrefferAnzahl — und das ist die Zahl der
-                // gesetzten Abzeichen, also nur der Bilder, die gerade in der Liste
-                // stehen. Die Liste ist aber nicht der Ordner: Verschobene und gelöschte
-                // Einträge fliegen heraus, gefiltert wird auch. Geprüft wurde trotzdem
-                // der ganze Ordner. So konnte „Keine Wasserzeichen gefunden" über einem
-                // Lauf stehen, dessen Befunddatei 23 von 23 Treffern enthielt.
+                // Nicht WasserzeichenTrefferAnzahl: Das ist die Zahl der gesetzten
+                // Abzeichen, also nur der Bilder, die gerade in der Liste stehen. Die
+                // Liste ist aber nicht der Ordner: Verschobene und gelöschte Einträge
+                // fliegen heraus, gefiltert wird auch. Geprüft wird trotzdem der ganze
+                // Ordner. So könnte „Keine Wasserzeichen gefunden" über einem Lauf
+                // stehen, dessen Befunddatei lauter Treffer enthält.
                 int gesamt = befunde.Count;
                 int sichtbar = befunde.Values.Count(b => b.HatSichtbares);
                 int metadaten = befunde.Values.Count(b => b.HatMetadaten);
@@ -681,10 +679,10 @@ namespace TestImage
         /// <returns>False, wenn schon alles erledigt ist und nichts gelesen werden muss.</returns>
         private bool BefundeVorbereiten(string? ordner)
         {
-            // Die Statuszeile gehört zum Ordner, nicht zur Sitzung. Sie blieb bisher
-            // unberührt, wenn ein anderer Ordner geladen wurde — nach einem Drop stand
-            // dort also weiter das Ergebnis des vorigen: „Keine Wasserzeichen gefunden",
-            // über einem Ordner, der nie geprüft wurde. Solange nichts läuft, wird sie
+            // Die Statuszeile gehört zum Ordner, nicht zur Sitzung. Bliebe sie beim
+            // Laden eines anderen Ordners stehen, zeigte sie nach einem Drop weiter das
+            // Ergebnis des vorigen: „Keine Wasserzeichen gefunden", über einem Ordner,
+            // der nie geprüft wurde. Solange nichts läuft, wird sie
             // deshalb hier neu gesetzt.
             if (!WasserzeichenAufgabeLäuft
                 && !CommandExecuteWasserzeichenMaskeLernenCommand.IsRunning)

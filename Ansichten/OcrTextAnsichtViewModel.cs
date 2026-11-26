@@ -378,6 +378,11 @@ namespace TestImage.Ansichten
             int lauf = ++_pluginLauf;
             int durchgang = 0;
 
+            // Gelesene Zeilen stehen in der Liste oben, verworfene und leere Rahmen
+            // darunter — auch über beide Durchgänge hinweg. Die Nummern bleiben die der
+            // Rahmen im Bild und sind deshalb in der Liste nicht fortlaufend.
+            int textStelle = 0;
+
             // Eine Startzeit für alle Durchgänge: Die Restzeit gilt für den ganzen Lauf.
             DateTime begonnen = DateTime.UtcNow;
 
@@ -424,13 +429,13 @@ namespace TestImage.Ansichten
 
                 foreach (OcrZeilenFund zeile in befund.Zeilen)
                 {
-                    PluginFunde.Add(zeile);
-
                     if (!zeile.ZaehltAlsText)
                     {
+                        PluginFunde.Add(zeile);
                         continue;
                     }
 
+                    PluginFunde.Insert(textStelle++, zeile);
                     mitText++;
 
                     if (!windowsText.Contains(zeile.Text, StringComparison.OrdinalIgnoreCase))

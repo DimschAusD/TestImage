@@ -7,14 +7,12 @@ namespace TestImage
     /// <summary>
     /// Eine Anzeige für alle langlaufenden Vorgänge.
     ///
-    /// Vorher gab es vier Fortschrittsanzeigen mit vier eigenen Wahrheiten: den Balken
-    /// über der Miniaturleiste (Byte-/SHA-/Grau-Abgleich), zwei Instanzen der
-    /// Indexierungs-Anzeige und den reinen Statustext des Wasserzeichen-Lernens. Dazu
-    /// ein Abbrechen-Knopf, der gar kein Command hatte.
+    /// Abgleiche (Byte/SHA/Grau), Indexieren und Wasserzeichen-Lernen melden alle hierher;
+    /// eigene Fortschrittsanzeigen je Vorgang gibt es nicht.
     ///
     /// <b>Diese Klasse ändert an den Vorgängen selbst nichts.</b> Sie liest nur die
-    /// vorhandenen Eigenschaften und fasst sie zusammen. Damit kann beim Zusammenlegen
-    /// nichts von dem verlorengehen, was die einzelnen Befehle tun.
+    /// vorhandenen Eigenschaften und fasst sie zusammen. Damit kann nichts von dem
+    /// verlorengehen, was die einzelnen Befehle tun.
     ///
     /// Dass immer nur <i>ein</i> Vorgang laufen kann, sichern die CanExecute-Prüfungen
     /// der schweren Befehle: <c>PrüfungLäuft</c> sperrt das Indexieren, <c>IndexLaeuft</c>
@@ -77,10 +75,15 @@ namespace TestImage
         /// <see cref="PruefungOhneBildladen"/>). Die Vollbildansicht hat aber weder diesen
         /// Streifen noch <c>PGB_BildLadenStufen</c> — dort steht das Bild auf einer
         /// langsamen Platte kommentarlos still, und genau dafür ist der Warte-Indikator da.
+        ///
+        /// Vom Bildladen zählt nur, was man am Bild merkt: <see cref="BildWartenSichtbar"/>
+        /// statt des ganzen Ladebefehls. Bewertung, Kantendichte und Dateiprüfung laufen
+        /// nach dem scharfen Bild weiter und hielten den Indikator sonst über einem
+        /// fertigen Bild am Laufen.
         /// </summary>
         public bool WartenLäuft =>
             AufgabeLäuft
-            || CommandExecuteKleinesBildGrossesBildLadenCommand.IsRunning
+            || BildWartenSichtbar
             || OrdnerEinlesenLäuft
             || OriginalBildLädt;
 
@@ -118,6 +121,12 @@ namespace TestImage
                     || e.PropertyName == nameof(IAsyncRelayCommand.IsRunning))
                 {
                     OnPropertyChanged(nameof(WartenLäuft));
+
+                    // Die Pfeile fragen IsRunning ab (PruefungOhneBildladen). Ein
+                    // veralteter Lauf endet, ohne PrüfungLäuft anzufassen — ohne diese
+                    // Meldung blieben die Knöpfe auf dem alten Stand.
+                    CommandExecuteBildLinksCommand.NotifyCanExecuteChanged();
+                    CommandExecuteBildNachRechtsCommand.NotifyCanExecuteChanged();
                 }
             };
         }
@@ -137,10 +146,8 @@ namespace TestImage
                     return WasserzeichenFortschritt;
                 }
 
-                // Eine Quelle für alle Prüfbefehle. Vorher gab es daneben noch
-                // ProzentAbgleich — einen fertig formatierten Anzeigetext, den diese
-                // Eigenschaft zurücklesen musste. Er ist entfallen; jede Prüfung meldet
-                // jetzt an PercentageValueVerschieben.
+                // Eine Quelle für alle Prüfbefehle: Jede Prüfung meldet an
+                // PercentageValueVerschieben.
                 return PruefungOhneBildladen ? PercentageValueVerschieben : 0;
             }
         }
@@ -151,9 +158,8 @@ namespace TestImage
         /// der übrigen Vorgänge. Der Balken läuft dann als Schraffur durch, statt bei
         /// null zu stehen und wie ein Hänger auszusehen.
         ///
-        /// Das Wasserzeichen-Lernen stand hier früher fest drin, weil es nichts Zählbares
-        /// meldete. Es meldet jetzt (<see cref="WasserzeichenFortschritt"/>) und läuft
-        /// deshalb über dieselbe Regel wie alle anderen.
+        /// Ausnahmen je Vorgang gibt es hier keine: Auch das Wasserzeichen-Lernen meldet
+        /// Zählbares (<see cref="WasserzeichenFortschritt"/>) und läuft über dieselbe Regel.
         /// </summary>
         public bool AufgabeUnbestimmt => AufgabeLäuft && AufgabeFortschritt <= 0;
 

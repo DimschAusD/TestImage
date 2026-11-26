@@ -15,10 +15,9 @@ namespace TestImage.Converters
     /// <item><b>Rot</b> – auffällig.</item>
     /// </list>
     ///
-    /// <b>Warum ein Konverter statt dreier:</b> Vorher gab es
-    /// <c>CLconverterBrushesBoolianG1</c>, <c>…G2</c> und <c>…G5</c>. G5 war eine
-    /// wortgleiche Kopie von G1, G2 unterschied sich allein darin, dass es die Bedeutung
-    /// von <c>true</c> umdreht. Drei Klassen für eine Regel heisst: Wer die Farbe ändern
+    /// <b>Warum ein Konverter statt mehrerer:</b> Die Regel ist überall dieselbe; manche
+    /// Eigenschaften drehen nur die Bedeutung von <c>true</c> um (siehe unten). Mehrere
+    /// Klassen für eine Regel hiessen: Wer die Farbe ändern
     /// will, muss drei Stellen finden — und wer eine übersieht, bekommt eine Ampel mit
     /// zwei verschiedenen Grüntönen.
     ///

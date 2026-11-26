@@ -201,7 +201,119 @@ namespace TestImage.Ansichten
             {
                 beobachtbar.CollectionChanged += (_, _) => MiniaturenNachfordern();
             }
+
+            // Mauszeiger nach Ruhezeit ausblenden. handledEventsToo: Vollbild_Ziehen
+            // markiert die Bewegung beim Verschieben als erledigt, gerade dann muss der
+            // Zeiger aber sichtbar werden.
+            GRD_VollbildWurzel.AddHandler(PreviewMouseMoveEvent, new MouseEventHandler(Zeiger_Bewegt), true);
+            GRD_VollbildWurzel.AddHandler(PreviewMouseDownEvent, new MouseButtonEventHandler((_, _) => ZeigerWecken()), true);
+            // Auch das Loslassen: Stand die Maus beim Verschieben länger als die Ruhezeit
+            // still, ist der Tick während des Zugs verfallen und nichts startet ihn neu.
+            GRD_VollbildWurzel.AddHandler(PreviewMouseUpEvent, new MouseButtonEventHandler((_, _) => ZeigerWecken()), true);
+            GRD_VollbildWurzel.AddHandler(PreviewMouseWheelEvent, new MouseWheelEventHandler((_, _) => ZeigerWecken()), true);
+            GRD_VollbildWurzel.MouseLeave += (_, _) => ZeigerSchlafenLegen();
+            IsVisibleChanged += (_, _) => ZeigerSchlafenLegen();
         }
+
+        #region Mauszeiger über dem Bild ausblenden
+
+        /// <summary>
+        /// Ruhezeit, nach der der Zeiger über dem Bild verschwindet. Beim Blättern mit den
+        /// Pfeiltasten bleibt die Maus liegen, meist mitten im Bild.
+        /// </summary>
+        private static readonly TimeSpan ZeigerRuhezeit = TimeSpan.FromSeconds(2);
+
+        private DispatcherTimer? _zeigerTimer;
+
+        /// <summary>Letzte Zeigerposition in Bildschirmkoordinaten.</summary>
+        private Point? _letzteZeigerPosition;
+
+        private bool _zeigerVersteckt;
+
+        /// <summary>
+        /// Nur echte Bewegung zählt. WPF meldet auch dann ein MouseMove, wenn unter dem
+        /// stehenden Zeiger ein anderes Element zu liegen kommt — beim Bildwechsel also
+        /// genau in der Situation, in der der Zeiger verschwinden soll.
+        /// </summary>
+        private void Zeiger_Bewegt(object sender, MouseEventArgs e)
+        {
+            var p = GRD_VollbildWurzel.PointToScreen(e.GetPosition(GRD_VollbildWurzel));
+
+            if (_letzteZeigerPosition is Point alt
+                && Math.Abs(alt.X - p.X) < 0.5 && Math.Abs(alt.Y - p.Y) < 0.5)
+            {
+                return;
+            }
+
+            _letzteZeigerPosition = p;
+            ZeigerWecken();
+        }
+
+        /// <summary>Zeiger zeigen und die Ruhezeit von vorn beginnen.</summary>
+        private void ZeigerWecken()
+        {
+            ZeigerZeigen();
+
+            if (_zeigerTimer is null)
+            {
+                // Input statt der Vorgabe Background: Das Einlesen der Dateiliste und die
+                // Byte-Dublettensuche geben den Faden mit Dispatcher.Yield(Input) frei.
+                // Ein Background-Tick käme erst nach der ganzen Schleife dran — der Zeiger
+                // blieb dann während jeder grossen Aufgabe stehen. Auf Input reiht er sich
+                // gleichauf mit deren Fortsetzungen ein.
+                _zeigerTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = ZeigerRuhezeit };
+                _zeigerTimer.Tick += (_, _) => ZeigerVerstecken();
+            }
+
+            _zeigerTimer.Stop();
+            _zeigerTimer.Start();
+        }
+
+        /// <summary>Maus hinaus oder Ansicht weg: Zeiger zurück, keine Ruhezeit mehr.</summary>
+        private void ZeigerSchlafenLegen()
+        {
+            _zeigerTimer?.Stop();
+            _letzteZeigerPosition = null;
+            ZeigerZeigen();
+        }
+
+        private void ZeigerVerstecken()
+        {
+            _zeigerTimer?.Stop();
+
+            if (!IsVisible || !GRD_VollbildWurzel.IsMouseOver || _ziehtGerade)
+                return;
+
+            // Über Bedienelementen bleibt er: Dort sucht man gerade etwas.
+            if (LiegtIn(Mouse.DirectlyOver as DependencyObject,
+                    Listbox_SchwebeMiniaturen, STP_VollbildWerkzeuge, BRD_Bildinfo))
+            {
+                return;
+            }
+
+            _zeigerVersteckt = true;
+
+            // ForceCursor: Die Blätterzonen links und rechts setzen einen eigenen Zeiger,
+            // der sonst über dem der Wurzel stünde.
+            GRD_VollbildWurzel.Cursor = Cursors.None;
+            GRD_VollbildWurzel.ForceCursor = true;
+        }
+
+        private void ZeigerZeigen()
+        {
+            if (!_zeigerVersteckt)
+                return;
+
+            _zeigerVersteckt = false;
+            GRD_VollbildWurzel.ForceCursor = false;
+
+            // Nur den eigenen Wert zurücknehmen: Ein Klick ins vergrösserte Bild hat in
+            // Vollbild_ZiehenStart schon den Verschiebe-Zeiger gesetzt.
+            if (GRD_VollbildWurzel.Cursor == Cursors.None)
+                GRD_VollbildWurzel.Cursor = null;
+        }
+
+        #endregion
 
         private bool _nachforderungSteht;
 
@@ -369,10 +481,10 @@ namespace TestImage.Ansichten
         /// Obere Zoomgrenze: 800 % der Bilddatei, wie in der Windows-Fotos-App — aber nie
         /// weniger als das Achtfache des eingepassten Bildes.
         ///
-        /// Vorher galt allein das Achtfache des eingepassten Bildes. Damit hing die Grenze
-        /// an der Bildgrösse: Ein grosses Foto, eingepasst bei 7 %, endete bei 56 % und
-        /// war in Originalgrösse gar nicht zu sehen; ein kleines liess sich auf über
-        /// 1000 % aufblasen. Die Untergrenze hält für kleine Bilder den bisherigen Weg.
+        /// Das Achtfache des eingepassten Bildes allein genügt nicht: Damit hinge die
+        /// Grenze an der Bildgrösse. Ein grosses Foto, eingepasst bei 7 %, endete bei 56 %
+        /// und wäre in Originalgrösse gar nicht zu sehen. Als Untergrenze lässt es kleinen
+        /// Bildern trotzdem ihren vollen Weg.
         /// </summary>
         private double ZoomGrenze()
         {
@@ -670,10 +782,9 @@ namespace TestImage.Ansichten
         /// </summary>
         private void SchnelleSkalierungWaehrendDerBewegung()
         {
-            // Während der Bewegung immer grob zeichnen. Der Versuch, für alles unter
-            // 12 Millionen Bildpunkten durchgehend die hochwertige Fant-Skalierung zu
-            // behalten, brachte genau die Ruckler zurück, gegen die sie einmal eingeführt
-            // wurde: Sie kostet je Bild zu viel. Scharf wird gleich danach, siehe Wartezeit.
+            // Während der Bewegung immer grob zeichnen, auch unter 12 Millionen
+            // Bildpunkten: Die hochwertige Fant-Skalierung kostet je Bild zu viel und
+            // ruckelt sonst. Scharf wird gleich danach, siehe Wartezeit.
             RenderOptions.SetBitmapScalingMode(imgVollbild, BitmapScalingMode.Linear);
 
             if (_zoomFeinTimer is null)
@@ -790,18 +901,31 @@ namespace TestImage.Ansichten
         private void Vollbild_ZiehenAbgebrochen(object sender, MouseEventArgs e)
         {
             _ziehtGerade = false;
-            GRD_VollbildWurzel.Cursor = null;
+            VerschiebeZeigerZurücknehmen();
         }
 
         private void ZiehenBeenden()
         {
             _ziehtGerade = false;
-            GRD_VollbildWurzel.Cursor = null;
+            VerschiebeZeigerZurücknehmen();
 
             if (GRD_VollbildWurzel.IsMouseCaptured)
             {
                 GRD_VollbildWurzel.ReleaseMouseCapture();
             }
+        }
+
+        /// <summary>
+        /// Nur den eigenen Verschiebe-Zeiger zurücknehmen. ZiehenBeenden läuft bei jedem
+        /// Bildwechsel (SetzeZoomZurueck); ein bedingungsloses Cursor = null nahm dabei das
+        /// Cursors.None des Ausblendens weg — der Zeiger kam mit jedem Pfeil zurück und
+        /// blieb, weil keine Ruhezeit mehr lief. Unter Last kam das verspätet, mit dem
+        /// verspätet eintreffenden Bild.
+        /// </summary>
+        private void VerschiebeZeigerZurücknehmen()
+        {
+            if (GRD_VollbildWurzel.Cursor == Cursors.SizeAll)
+                GRD_VollbildWurzel.Cursor = null;
         }
 
         /// <summary>
@@ -919,9 +1043,9 @@ namespace TestImage.Ansichten
             }
 
             // Massstab gegen die Bilddatei, wie TXT_Bildmassstab in der Normalansicht —
-            // ein Prozentzeichen, eine Bedeutung. Vorher stand hier die Zoomstufe gegen das
-            // eingepasste Bild: „200 %" hiess doppelt so gross wie eingepasst, bei einem
-            // grossen Foto also womöglich noch immer verkleinert. Rechnung und Gründe
+            // ein Prozentzeichen, eine Bedeutung. Nicht die Zoomstufe gegen das eingepasste
+            // Bild: „200 %" hiesse dann doppelt so gross wie eingepasst, bei einem grossen
+            // Foto also womöglich noch immer verkleinert. Rechnung und Gründe
             // (Originalbreite statt dekodierter Breite, Bildschirmskalierung) stehen bei
             // NormalAnsicht.MassstabZeigen.
             //

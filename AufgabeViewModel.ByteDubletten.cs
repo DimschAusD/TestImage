@@ -48,12 +48,12 @@ namespace TestImage
         /// <summary>
         /// Belegt den Dubletten-Ordner mit dem Ordner des gerade angezeigten Bildes vor.
         ///
-        /// Bisher geschah das nur, solange das Feld leer war. Nach dem ersten Öffnen
-        /// blieb der Pfad damit für immer stehen: Wer danach ein Bild aus einem anderen
-        /// Ordner ablegte und die Ansicht erneut öffnete, sah weiter den alten Ordner —
-        /// und darunter eine Trefferliste, die zu einem dritten Ordner gehörte.
+        /// Nicht nur bei leerem Feld: Sonst bliebe der Pfad nach dem ersten Öffnen für
+        /// immer stehen. Wer danach ein Bild aus einem anderen Ordner ablegte und die
+        /// Ansicht erneut öffnete, sähe weiter den alten Ordner — und darunter eine
+        /// Trefferliste, die zu einem dritten Ordner gehört.
         ///
-        /// Jetzt zieht die Vorbelegung mit, solange im Feld noch der zuletzt selbst
+        /// Die Vorbelegung zieht deshalb mit, solange im Feld noch der zuletzt selbst
         /// eingesetzte Pfad steht. Sobald der Nutzer selbst etwas einträgt, zieht oder
         /// wählt, bleibt seine Angabe unangetastet.
         /// </summary>
@@ -427,13 +427,12 @@ namespace TestImage
         /// Ein neuer Pfad macht beides hinfällig: die aufgelistete Ordnerübersicht und
         /// ein etwaiges Suchergebnis. Beides gehörte zum vorherigen Ordner.
         ///
-        /// Vorher blieb die Liste einfach stehen. Wer nach einer Suche die Pfade
-        /// umstellte, sah weiter die alten Treffer — die nächste Aktualisierung kam erst,
-        /// wenn zufällig ein Optionshaken angefasst wurde. Und „Markierte löschen" hätte
-        /// in diesem Zustand nach dem alten Stand gelöscht.
+        /// Bliebe die Liste stehen, sähe man nach dem Umstellen der Pfade weiter die
+        /// alten Treffer, bis zufällig ein Optionshaken angefasst wird — und „Markierte
+        /// löschen" löschte in diesem Zustand nach dem alten Stand.
         ///
-        /// Der Leerstand wird jetzt zusammen mit dem Einlesen geprüft: Beides greift auf
-        /// die Platte zu, und beim Tippen kam das bisher für jedes einzelne Zeichen.
+        /// Der Leerstand wird zusammen mit dem Einlesen geprüft: Beides greift auf die
+        /// Platte zu und darf beim Tippen nicht für jedes einzelne Zeichen anlaufen.
         /// </summary>
         partial void OnDublettenOrdnerChanged(string value)
         {
@@ -1569,9 +1568,8 @@ namespace TestImage
                         + "unterschiedlich gross — dort ist es sicher nicht dieselbe Datei.");
 
             // Ohne Papierkorb (NAS, exFAT …) eine andere Frage, nicht dieselbe mit einem
-            // Nachsatz: Vorher stand „Nichts wird endgültig gelöscht" samt Anleitung zum
-            // Zurückholen da, und die Warnung kam erst ganz unten — sie widersprach dem
-            // Satz darüber und ging neben ihm unter.
+            // Nachsatz: Eine Warnung ganz unten widerspräche dem „Nichts wird endgültig
+            // gelöscht" samt Anleitung zum Zurückholen darüber und ginge neben ihm unter.
             bool ohnePapierkorb = warnung.Length > 0;
 
             var antwort = MessageBox.Show(
@@ -1626,10 +1624,10 @@ namespace TestImage
                     {
                         // Sicherheitsnetz: nie löschen, wenn das Gegenstück fehlt.
                         //
-                        // Kein continue: Vorher sprang es hier am Fortschritt vorbei.
-                        // Die Datei zählte als Fehler, aber nicht als bearbeitet — der
-                        // Balken lief nicht voll, und „verschoben" stand um genau diese
-                        // Dateien zu niedrig da.
+                        // Kein continue: Es spränge am Fortschritt vorbei. Die Datei
+                        // zählte als Fehler, aber nicht als bearbeitet — der Balken liefe
+                        // nicht voll, und „verschoben" stünde um genau diese Dateien zu
+                        // niedrig da.
                         if (!File.Exists(treffer.ReferenzDatei))
                         {
                             fehler++;

@@ -12,12 +12,12 @@
 
         Eigenes Steuerelement, weil dieselben drei Felder in mehreren Ansichten
         gebraucht werden: Normalansicht (Kopfleiste rechts), Vollbildansicht (schwebend
-        oben rechts) und Dubletten-Ansicht. Vorher lagen sie einmal im MainWindow und
-        schwebten mit Panel.ZIndex="100" über allem — sichtbar waren sie damit überall,
-        einen Platz hatten sie nirgends.
+        oben rechts) und Dubletten-Ansicht. Nicht einmal zentral im MainWindow mit
+        Panel.ZIndex über allem: Sichtbar wären sie damit überall, einen Platz hätten
+        sie nirgends.
 
-        Der DataContext wird von der einbettenden Ansicht geerbt; die Bindungen
-        IsWebcamAktiv, IsMikrofonAktiv und IsScreenShareAktiv sind unverändert.
+        Der DataContext wird von der einbettenden Ansicht geerbt; von dort kommen
+        IsWebcamAktiv, IsMikrofonAktiv und IsScreenShareAktiv.
         Dazugekommen ist ein viertes Feld für Bluetooth.
 
         Aus = graue Fläche, graues Zeichen. Läuft gerade = grün getönte Fläche, aber

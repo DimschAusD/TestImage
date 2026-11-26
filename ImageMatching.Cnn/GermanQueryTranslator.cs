@@ -17,6 +17,20 @@ public sealed class GermanQueryTranslator
     public GermanQueryTranslator() => _map = Build();
 
     /// <summary>
+    /// Wie <see cref="GermanQueryTranslator()"/>, ergänzt um weitere Paare
+    /// (deutsch → englisch). Die eigenen Einträge haben Vorrang; ein Paar füllt nur
+    /// Lücken. So versteht die Suche jeden Begriff, den die Anwendung auf Deutsch
+    /// anzeigt oder vorschlägt.
+    /// </summary>
+    public GermanQueryTranslator(IEnumerable<KeyValuePair<string, string>> ergaenzung) : this()
+    {
+        foreach (var (deutsch, englisch) in ergaenzung)
+        {
+            _map.TryAdd(deutsch.ToLowerInvariant(), englisch);
+        }
+    }
+
+    /// <summary>
     /// Füllwörter, die nicht als „nicht übersetzt" gemeldet werden.
     ///
     /// Sie stehen absichtlich nicht im Wörterbuch — CLIP braucht sie nicht, und ihre
