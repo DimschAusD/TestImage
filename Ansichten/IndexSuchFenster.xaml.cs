@@ -83,6 +83,23 @@ namespace TestImage.Ansichten
         }
 
         /// <summary>
+        /// Maximieren und zurück. Über <c>SystemCommands</c> statt <c>WindowState</c> direkt
+        /// zu setzen: So läuft es wie über die System-Leiste, samt Animation und der
+        /// gemerkten vorigen Grösse und Lage.
+        /// </summary>
+        private void FensterGrösse_Click(object sender, RoutedEventArgs e)
+        {
+            if (WindowState == WindowState.Maximized)
+            {
+                SystemCommands.RestoreWindow(this);
+            }
+            else
+            {
+                SystemCommands.MaximizeWindow(this);
+            }
+        }
+
+        /// <summary>
         /// Nimmt gezogene Dateien überhaupt erst an.
         ///
         /// Ohne dieses Zutun meldet die Ablage <c>None</c> zurück, Windows zeigt das

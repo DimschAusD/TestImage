@@ -257,6 +257,12 @@ verwendbar.
 | Microsoft.ML.OnnxRuntime | MIT |
 | System.Drawing.Common | MIT |
 | CLIP ViT-B/32 (Modellgewichte) | MIT, OpenAI |
+| Microsoft.Windows.SDK.NET, WinRT.Runtime (über das Zielframework) | [Windows SDK](https://aka.ms/WinSDKLicenseURL); WinRT.Runtime aus C#/WinRT, MIT |
+
+Copyright-Vermerke und Lizenztexte stehen in
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt); das Verteilpaket bringt sie
+mit, dazu unter `lizenzen\` die Hinweise von ONNX Runtime und Community Toolkit auf
+deren eigene Fremdteile.
 
 Alle Symbole sind selbst gezeichnet oder Zeichen der mit Windows gelieferten
 Schriften Segoe UI Symbol und Segoe MDL2 Assets. Es liegt keine fremde Grafik im

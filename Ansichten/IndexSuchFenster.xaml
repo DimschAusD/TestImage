@@ -82,6 +82,54 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!--
+            Maximieren/Wiederherstellen: gleiche Fläche wie das Schliesskreuz, aber
+            neutral grau beim Überfahren. Rot bleibt dem Schliessen vorbehalten.
+
+            Das Zeichen zeigt, was der Klick tut: E922 = maximieren, E923 = auf die
+            vorige Grösse zurück.
+        -->
+        <Style x:Key="FensterGrösseStyle" TargetType="Button">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#FF1F2937" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="ToolTip" Value="Maximieren" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="BRD_Grössefläche" Background="{TemplateBinding Background}">
+                            <TextBlock
+                                x:Name="IC_FensterGrösse"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                FontFamily="Segoe MDL2 Assets"
+                                FontSize="10"
+                                Foreground="{TemplateBinding Foreground}"
+                                Text="&#xE922;" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
+                                <Setter TargetName="IC_FensterGrösse" Property="Text" Value="&#xE923;" />
+                            </DataTrigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="BRD_Grössefläche" Property="Background" Value="#FFE5E7EB" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="BRD_Grössefläche" Property="Background" Value="#FFD1D5DB" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
+                    <Setter Property="ToolTip" Value="Verkleinern auf die vorige Fenstergrösse" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </Window.Resources>
 
     <!--
@@ -153,13 +201,27 @@
                         IsHitTestVisibleInChrome: Ohne das gilt der Knopf als Teil der
                         Titelleiste und schluckt keine Klicks — er liesse sich nur ziehen.
                     -->
-                    <Button
-                        x:Name="BTN_FensterSchliessen"
+                    <!--
+                        Maximieren ging schon immer — per Doppelklick auf die Leiste oder
+                        durch Ziehen an den oberen Bildschirmrand —, nur fehlte der sichtbare
+                        Weg zurück. Der Knopf links neben dem Kreuz schaltet in beide Richtungen.
+                    -->
+                    <StackPanel
+                        x:Name="STP_FensterKnöpfe"
                         HorizontalAlignment="Right"
-                        Click="FensterSchliessen_Click"
-                        Style="{StaticResource FensterSchliessenStyle}"
-                        ToolTip="Schliessen"
-                        WindowChrome.IsHitTestVisibleInChrome="True" />
+                        Orientation="Horizontal">
+                        <Button
+                            x:Name="BTN_FensterGrösse"
+                            Click="FensterGrösse_Click"
+                            Style="{StaticResource FensterGrösseStyle}"
+                            WindowChrome.IsHitTestVisibleInChrome="True" />
+                        <Button
+                            x:Name="BTN_FensterSchliessen"
+                            Click="FensterSchliessen_Click"
+                            Style="{StaticResource FensterSchliessenStyle}"
+                            ToolTip="Schliessen"
+                            WindowChrome.IsHitTestVisibleInChrome="True" />
+                    </StackPanel>
                 </Grid>
             </Border>
 
@@ -168,7 +230,16 @@
                 Grid.Row="1"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Visible">
-                <bildersuche:IndexSuchPanel x:Name="PNL_IndexSuche" Margin="12" />
+                <!--
+                    Mittig: Das Panel ist eine Spalte von der Breite seiner Werkzeugleiste.
+                    Zieht man das Fenster breiter oder maximiert es, bleibt die Spalte in
+                    der Mitte, statt links vor einer leeren Fläche zu kleben. Bei der
+                    Startbreite (SizeToContent) ändert das nichts.
+                -->
+                <bildersuche:IndexSuchPanel
+                    x:Name="PNL_IndexSuche"
+                    Margin="12"
+                    HorizontalAlignment="Center" />
             </ScrollViewer>
         </Grid>
     </Border>

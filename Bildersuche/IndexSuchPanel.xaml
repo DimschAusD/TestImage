@@ -83,6 +83,47 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!--
+            Kartenkopf als Klickfläche: Die ganze Titelzeile schaltet die Karte, nicht
+            nur der kleine Chevron-Knopf am rechten Ende. Gleiches Aussehen wie
+            BTN_WasserzeichenTitelZeile — durchsichtig, beim Überfahren hellgrau.
+
+            Focusable aus: Der Chevron-Knopf daneben hat den Tabstopp schon, zwei
+            Haltepunkte für dieselbe Handlung wären einer zu viel.
+
+            Das Padding vergrössert die Fläche über den Text hinaus. Wo die Kopfzeile
+            dadurch nicht höher oder der Titel nicht eingerückt werden soll, gleicht
+            ein negativer Margin am Knopf das wieder aus.
+        -->
+        <Style x:Key="KartenTitelZeileKnopf" TargetType="Button">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Padding" Value="2,3,6,3" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border
+                            x:Name="BRD_KartenTitelZeileFläche"
+                            Padding="{TemplateBinding Padding}"
+                            Background="Transparent"
+                            CornerRadius="6">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="BRD_KartenTitelZeileFläche" Property="Background" Value="#FFF3F4F6" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="BRD_KartenTitelZeileFläche" Property="Background" Value="#FFE5E7EB" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
 
     <!--
@@ -1349,6 +1390,20 @@
                             <!--  E70E = Chevron nach oben: einklappen wie bei der Ordner-Karte, kein Abbrechen-X  -->
                             <TextBlock x:Name="IC_EinstellungenSchliessen" Text="&#xE70E;" />
                         </Button>
+
+                        <!--
+                            Die Kopfzeile links daneben blendet die Karte ebenfalls aus
+                            (KartenTitelZeileKnopf). Der negative Margin hebt das Padding
+                            der Klickfläche auf, damit Anzahl und Ordnertext nicht verrutschen.
+                        -->
+                        <Button
+                            x:Name="BTN_EinstellungenKopfZeile"
+                            Grid.Column="0"
+                            Margin="-2,-3,-6,-3"
+                            Command="{Binding CommandExecuteFilterPopoverSchliessenCommand}"
+                            Style="{StaticResource KartenTitelZeileKnopf}"
+                            ToolTip="Filter und Werkzeuge ausblenden – wieder aufrufbar über den Filter-Knopf neben dem Suchfeld">
+                        <Grid x:Name="GRD_EinstellungenKopfInhalt">
                         <StackPanel
                             x:Name="STP_IndexAnzahl"
                             VerticalAlignment="Center"
@@ -1375,6 +1430,8 @@
                             FontSize="13"
                             Foreground="#FF9A9A9A"
                             Text="{Binding IndexOrdnerText}" />
+                        </Grid>
+                        </Button>
                     </Grid>
 
 
@@ -1540,15 +1597,27 @@
                             <ColumnDefinition x:Name="COL_IndexOrdnerSchliessen" Width="Auto" />
                         </Grid.ColumnDefinitions>
 
+                        <!--
+                            Der Titel blendet die Karte ebenfalls aus (KartenTitelZeileKnopf).
+                            Negativer Margin: Der Titel bleibt bündig mit dem Untertitel darunter,
+                            und die Zeile wird nicht höher.
+                        -->
+                        <Button
+                            x:Name="BTN_IndexOrdnerTitelZeile"
+                            Grid.Column="0"
+                            Margin="-2,-3,4,-3"
+                            Command="{Binding CommandExecuteIndexOrdnerKarteSchliessenCommand}"
+                            Style="{StaticResource KartenTitelZeileKnopf}"
+                            ToolTip="Karte ausblenden – wieder aufrufbar über „Ordner verwalten“ im Bereichsmenü">
                         <TextBlock
                             x:Name="TXT_IndexOrdnerTitel"
-                            Grid.Column="0"
                             VerticalAlignment="Center"
                             FontFamily="Segoe UI"
                             FontSize="13"
                             FontWeight="SemiBold"
                             Foreground="#FF1F2937"
                             Text="Indizierte Ordner" />
+                        </Button>
 
                         <Button
                             x:Name="BTN_IndexOrdnerKarteSchliessen"
@@ -1798,15 +1867,29 @@
                             <ColumnDefinition x:Name="COL_OcrKnopf" Width="Auto" />
                         </Grid.ColumnDefinitions>
 
+                        <!--
+                            Die ganze Titelzeile schaltet die Karte (KartenTitelZeileKnopf),
+                            wie bei BRD_WasserzeichenKarte. Die Höhe bleibt dieselbe wie dort,
+                            damit beide Karten zugeklappt gleich hoch dastehen; nur links
+                            hebt der Margin das Padding auf, damit der Titel bündig mit dem
+                            Inhalt darunter bleibt.
+                        -->
+                        <Button
+                            x:Name="BTN_OcrTitelZeile"
+                            Grid.Column="0"
+                            Margin="-2,0,4,0"
+                            Command="{Binding CommandExecuteOcrToggleCommand}"
+                            Style="{StaticResource KartenTitelZeileKnopf}"
+                            ToolTip="Diese Karte ein- und ausklappen">
                         <TextBlock
                             x:Name="TXT_OcrTitel"
-                            Grid.Column="0"
                             VerticalAlignment="Center"
                             FontFamily="Segoe UI"
                             FontSize="13"
                             FontWeight="SemiBold"
                             Foreground="#FF1F2937"
                             Text="Text in Bildern" />
+                        </Button>
 
                         <!--
                             Das Zeichen dreht sich beim Umschalten: Der Pfeil zeigt immer
@@ -3655,10 +3738,23 @@
                 Suchergebnisse: klickbare Miniaturen. Auch hier ein Grid mit Auto/*,
                 damit die Höhe der Zeile bis zum Rollbereich durchreicht und nicht
                 schon bei der Leiste darüber hängen bleibt.
+
+                Die Hülle GRD_SuchErgebnisseSpalte hält die Trefferfläche genau so breit
+                wie STP_Inhalt darüber, mit demselben linken Rand (6). Vorher dehnte sie
+                sich über die volle Fensterbreite, während die Karten bei der Breite der
+                Werkzeugleiste stehen blieben. In einem maximierten Fenster lagen dann
+                schmale Karten über einer bildschirmbreiten Trefferfläche. Zusammen mit
+                dem inneren Rand von 2 decken sich jetzt auch die Kanten mit denen der
+                Karten (die haben dort ebenfalls 2).
             -->
             <Grid
-                x:Name="GRD_SuchErgebnisse"
+                x:Name="GRD_SuchErgebnisseSpalte"
                 Grid.Row="1"
+                Width="{Binding ActualWidth, ElementName=STP_Inhalt}"
+                Margin="6,0,0,0"
+                HorizontalAlignment="Left">
+            <Grid
+                x:Name="GRD_SuchErgebnisse"
                 Margin="2,4,2,2">
                 <Grid.RowDefinitions>
                     <RowDefinition x:Name="ROW_TrefferUebernehmen" Height="Auto" />
@@ -3925,6 +4021,7 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </ScrollViewer>
+            </Grid>
             </Grid>
 
         </Grid>
