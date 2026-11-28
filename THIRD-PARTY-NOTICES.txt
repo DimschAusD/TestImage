@@ -1,0 +1,73 @@
+TestImage — Hinweise zu fremden Bestandteilen
+==============================================
+
+TestImage selbst steht unter der MIT-Lizenz (siehe LICENSE). Das Verteilpaket
+enthält zusätzlich die folgenden fremden Bestandteile. Jeder steht unter seiner
+eigenen Lizenz; deren Copyright-Vermerke sind hier wiedergegeben, wie die
+Lizenzen es für die Weitergabe verlangen.
+
+Die vollständigen Hinweise der ONNX Runtime und des .NET Community Toolkit auf
+die von ihnen selbst eingebundenen Fremdteile liegen im Paket unter lizenzen\.
+
+
+------------------------------------------------------------------------------
+1. CommunityToolkit.Mvvm 8.4.2
+   https://github.com/CommunityToolkit/dotnet
+   Copyright (c) .NET Foundation and Contributors
+   Lizenz: MIT (Text unten)
+   Weitere Hinweise: lizenzen\communitytoolkit-ThirdPartyNotices.txt
+
+2. Microsoft.Xaml.Behaviors.Wpf 1.1.142
+   https://github.com/microsoft/XamlBehaviorsWpf
+   Copyright (c) Microsoft Corporation
+   Lizenz: MIT (Text unten)
+
+3. Microsoft.ML.OnnxRuntime 1.20.1 (verwaltete und native Teile)
+   https://github.com/microsoft/onnxruntime
+   Copyright (c) Microsoft Corporation
+   Lizenz: MIT (Text unten)
+   Weitere Hinweise: lizenzen\onnxruntime-ThirdPartyNotices.txt
+
+4. System.Drawing.Common
+   https://github.com/dotnet/winforms
+   Copyright (c) .NET Foundation and Contributors
+   Lizenz: MIT (Text unten)
+
+5. CLIP ViT-B/32 — Modellgewichte (nach ONNX exportiert) und das
+   BPE-Vokabular models\clip-vocab.json, models\clip-merges.txt
+   https://github.com/openai/CLIP
+   Copyright (c) 2021 OpenAI
+   Lizenz: MIT (Text unten)
+
+6. Microsoft.Windows.SDK.NET.dll und WinRT.Runtime.dll
+   Kommen über das Zielframework net10.0-windows10.0.18362.0 ins Paket
+   (Paket Microsoft.Windows.SDK.NET.Ref); sie machen die Windows-Schnittstellen
+   für .NET zugänglich.
+   (c) Microsoft Corporation
+   Lizenz der Windows-Projektion: https://aka.ms/WinSDKLicenseURL
+   WinRT.Runtime.dll stammt aus C#/WinRT (https://github.com/microsoft/CsWinRT,
+   MIT).
+
+
+------------------------------------------------------------------------------
+MIT-Lizenz (gilt für 1–5 sowie für C#/WinRT, jeweils mit dem oben genannten
+Copyright-Vermerk)
+------------------------------------------------------------------------------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

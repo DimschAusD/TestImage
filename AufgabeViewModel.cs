@@ -32,8 +32,9 @@ namespace TestImage
         // v2x.0.73.140 Beta 2026-09-01 (.NETCore net10.0)
         // v2x.0.70.881 Beta 2026-09-02 (.NETCore net10.0)   
         // v2x.0.70.751 Beta 2026-09-03 (.NETCore net10.0)
+        // v2x.0.57.870 Beta 2026-09-10 (.NETCore net10.0)
         [ObservableProperty]
-        public partial string Version { get; set; } = "v2x.0.57.870 Beta 2026-09-10 (.NETCore net10.0)";
+        public partial string Version { get; set; } = "v2x.0.18.914 Beta 2026-11-28 (.NETCore net10.0)";
 
 
 
@@ -330,15 +331,21 @@ namespace TestImage
         private static string AdapterZeile(BluetoothAdapter? adapter, bool ausgeschaltet)
         {
             if (adapter is null)
+            {
                 return string.Empty;
+            }
 
             var teile = new System.Collections.Generic.List<string> { adapter.Name };
 
             if (adapter.Version is not null)
+            {
                 teile.Add("Bluetooth " + adapter.Version);
+            }
 
             if (adapter.TreiberDatum is DateTime datum)
+            {
                 teile.Add($"Treiber vom {datum:dd.MM.yyyy}");
+            }
 
             string zeile = "\n\nAdapter: " + string.Join(" · ", teile);
 
@@ -3021,7 +3028,9 @@ namespace TestImage
             _zoomBrauchtOriginal = false;
 
             if (!OriginalGebraucht)
+            {
                 OriginalBildVerwerfen();
+            }
         }
 
         /// <summary>
@@ -3068,7 +3077,9 @@ namespace TestImage
         private async Task LadeOriginalBildAsync(string? pfad)
         {
             if (!OriginalGebraucht || string.IsNullOrEmpty(pfad) || _originalBildPfad == pfad)
+            {
                 return;
+            }
 
             // Passt die Datei auf den Bildschirm, wurde sie unverkleinert dekodiert —
             // DisplayImage ist dann schon das Original. Unbekannte Masse: ebenso nichts tun.
@@ -3077,7 +3088,9 @@ namespace TestImage
                 OriginalImageWidth, OriginalImageHeight, monitorBreite, monitorHöhe);
 
             if (OriginalImageWidth <= 0 || dekodierBreite >= OriginalImageWidth)
+            {
                 return;
+            }
 
             int lauf = ++_originalBildLauf;
             int erwarteteBreite = OriginalImageWidth;
@@ -3094,17 +3107,23 @@ namespace TestImage
                 // Nur der eigene Lauf nimmt das Flag zurück — ein inzwischen neu
                 // gestarteter hat es wieder gesetzt und ist noch nicht fertig.
                 if (lauf == _originalBildLauf)
+                {
                     OriginalBildLädt = false;
+                }
             }
 
             if (lauf != _originalBildLauf || !OriginalGebraucht)
+            {
                 return;
+            }
 
             // CreateBitmap liefert bei einem Lesefehler einen leeren Platzhalter statt
             // einer Ausnahme. Der hätte nicht die Breite der Datei — dann lieber beim
             // verkleinerten Bild bleiben als eine leere Fläche zeigen.
             if (bild.PixelWidth != erwarteteBreite)
+            {
                 return;
+            }
 
             OriginalBild = bild;
         }
@@ -3421,7 +3440,9 @@ namespace TestImage
             async Task<bool?> VergleicheAsync(string ziel)
             {
                 if (ziel == vergleichsbild || !File.Exists(ziel))
+                {
                     return null;
+                }
 
                 try
                 {

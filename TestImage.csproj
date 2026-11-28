@@ -194,6 +194,44 @@
   </Target>
 
   <!--
+    Lizenztexte ins Verteilpaket. Die MIT-Lizenz der App und die der mitgelieferten
+    DLLs verlangen, dass Copyright-Vermerk und Lizenztext bei jeder Weitergabe
+    mitgehen — die README-Tabelle allein reicht dafür nicht, sie ist nicht im ZIP.
+
+    Die Fremdhinweise von ONNX Runtime und Community Toolkit kommen direkt aus deren
+    NuGet-Paket, damit sie zur ausgelieferten Fassung passen. Die Versionen müssen mit
+    den PackageReference-Angaben übereinstimmen (ONNX Runtime steht in
+    ImageMatching.Cnn.csproj). Nach einem Versionssprung findet Copy die Datei
+    nicht mehr — dann meldet die Warnung das, statt dass das Paket still ohne
+    Hinweise ausgeht.
+  -->
+  <PropertyGroup>
+    <LizenzOnnxRuntimeVersion>1.20.1</LizenzOnnxRuntimeVersion>
+    <LizenzToolkitVersion>8.4.2</LizenzToolkitVersion>
+    <LizenzOnnxRuntimeHinweise>$(NuGetPackageRoot)microsoft.ml.onnxruntime\$(LizenzOnnxRuntimeVersion)\ThirdPartyNotices.txt</LizenzOnnxRuntimeHinweise>
+    <LizenzToolkitHinweise>$(NuGetPackageRoot)communitytoolkit.mvvm\$(LizenzToolkitVersion)\ThirdPartyNotices.txt</LizenzToolkitHinweise>
+  </PropertyGroup>
+
+  <Target Name="KopiereLizenzenPublish" AfterTargets="Publish">
+    <Copy SourceFiles="LICENSE;THIRD-PARTY-NOTICES.txt" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+
+    <Copy
+      Condition="Exists('$(LizenzOnnxRuntimeHinweise)')"
+      SourceFiles="$(LizenzOnnxRuntimeHinweise)"
+      DestinationFiles="$(PublishDir)lizenzen\onnxruntime-ThirdPartyNotices.txt"
+      SkipUnchangedFiles="true" />
+    <Copy
+      Condition="Exists('$(LizenzToolkitHinweise)')"
+      SourceFiles="$(LizenzToolkitHinweise)"
+      DestinationFiles="$(PublishDir)lizenzen\communitytoolkit-ThirdPartyNotices.txt"
+      SkipUnchangedFiles="true" />
+
+    <Warning
+      Condition="!Exists('$(LizenzOnnxRuntimeHinweise)') Or !Exists('$(LizenzToolkitHinweise)')"
+      Text="Fremdhinweise von ONNX Runtime oder Community Toolkit nicht gefunden — Versionen in LizenzOnnxRuntimeVersion/LizenzToolkitVersion (TestImage.csproj) nachziehen." />
+  </Target>
+
+  <!--
     Nutzerdaten gehoeren nicht ins Verteilpaket.
 
     Die Anwendung legt diese Dateien neben der Exe an: die gelernten Wasserzeichen-Muster,
