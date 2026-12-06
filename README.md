@@ -106,7 +106,7 @@ nur nach Dateinamen. Der Index liegt im Ordner selbst und wandert mit ihm mit.
 | **Freitextsuche** | „zwei Personen am Strand" eintippen. Auf Deutsch — ein Übersetzer davor bildet die Anfrage auf das englische Vokabular des Modells ab. |
 | **Erkannte Begriffe** | Zu jedem Bild werden Begriffe vorgeschlagen, anklickbar als Suchanfrage. |
 | **Heatmap** | Zeigt im Bild, *wo* ein Begriff sitzt — nützlich, um zu sehen, ob das Modell das Richtige gemeint hat. |
-| **Schema-ähnlich** | Bilder mit ähnlichem Aufbau oder Motiv finden. Löst die grobe Perceptual-Hash-Suche ab. |
+| **Ähnliche Bilder** | Bilder mit ähnlichem Aufbau oder Motiv finden. Löst die grobe Perceptual-Hash-Suche ab. |
 | **Serien finden** | Zusammengehörige Bilder eines Satzes aufspüren. |
 
 Die Treffer landen in einer Liste; über „In Liste übernehmen" wird die
@@ -174,9 +174,11 @@ den Text lesen lässt:
 .bildindex.clip.json          die Bildmerkmale dieses Ordners
 .bildwasserzeichen.json       die Wasserzeichen-Befunde dieses Ordners
 .bildocr.json                 der erkannte Text dieses Ordners
+.bildpersonen.json            wo auf den Bildern Personen sind („Ähnliche Form")
+.bildhaltung.json             Körperpunkte der Personen, für die Haltung („Ähnliche Form")
 ```
 
-Die drei liegen mit Absicht dort und nicht bei der Anwendung: So wandern sie mit,
+Die vier liegen mit Absicht dort und nicht bei der Anwendung: So wandern sie mit,
 wenn du den Bilderordner verschiebst oder auf eine andere Platte kopierst, und
 müssen nicht neu gerechnet werden. Sie sind auch nicht versteckt — so sieht man
 beim Durchblättern im Explorer, welche Ordner schon bearbeitet sind.
@@ -193,6 +195,7 @@ hast. Wer sie loswerden will, sucht im Explorer nach
 .bildindex.clip.json
 .bildwasserzeichen.json
 .bildocr.json
+.bildpersonen.json
 ```
 
 und löscht die Treffer. **`.bildocr.json` sollte man dabei nicht vergessen** —
@@ -258,6 +261,7 @@ verwendbar.
 | System.Drawing.Common | MIT |
 | CLIP ViT-B/32 (Modellgewichte) | MIT, OpenAI |
 | Microsoft.Windows.SDK.NET, WinRT.Runtime (über das Zielframework) | [Windows SDK](https://aka.ms/WinSDKLicenseURL); WinRT.Runtime aus C#/WinRT, MIT |
+| YOLOX-S (Modellgewichte, freiwillig, nicht im Paket) | Apache-2.0, Megvii |
 
 Copyright-Vermerke und Lizenztexte stehen in
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt); das Verteilpaket bringt sie

@@ -400,10 +400,12 @@ namespace TestImage
         /// Ergebnisliste. Der Prozenttext nimmt dabei die Fundstelle auf — bei OCR sagt
         /// ein Prozentwert nichts, der Textausschnitt dagegen viel.
         /// </summary>
-        [RelayCommand(CanExecute = nameof(CanExecuteOcrSuchen))]
-        private async Task CommandExecuteOcrSuchen()
+        [RelayCommand(CanExecute = nameof(CanExecuteOcrSuchen), IncludeCancelCommand = true)]
+        private async Task CommandExecuteOcrSuchen(CancellationToken token)
         {
             StelleOcrCacheBereit();
+
+            await BrichAndereSuchenAbAsync(TrefferHerkunft.Ocr);
 
             // Leeren wie jeder andere Suchlauf — NICHT über VerwerfeSuchtreffer().
             //
@@ -411,7 +413,7 @@ namespace TestImage
             // und färbt damit IC_SuchErgebnisse rot, samt der Meldung „Neuer Ordner
             // geladen". Beim zweiten Suchen im selben Ordner behauptet das etwas Falsches.
             SuchErgebnisse.Clear();
-            LeereTrefferCache();
+            LeereTrefferCache(TrefferHerkunft.Ocr);
             ErgebnisseSindSchemaAehnlich = false;
 
             IReadOnlyList<string> treffer = _ocrCache.Suche(OcrSuchText);
@@ -425,24 +427,38 @@ namespace TestImage
                 return;
             }
 
-            var liste = new List<(SuchErgebnis Erg, float Score)>(treffer.Count);
-            foreach (string pfad in treffer)
+            // Suchtext festhalten: Das Feld kann sich ändern, während die Miniaturen laden.
+            string suchText = OcrSuchText;
+            try
             {
-                liste.Add((new SuchErgebnis
+                // Miniaturen von der Platte — nicht im UI-Faden.
+                var thumbs = await LadeThumbsAufEigenenFaedenAsync(treffer, null, token);
+                token.ThrowIfCancellationRequested();
+
+                var liste = new List<(SuchErgebnis Erg, float Score)>(treffer.Count);
+                for (int i = 0; i < treffer.Count; i++)
                 {
-                    Path = pfad,
-                    DateiName = Path.GetFileName(pfad),
-                    ProzentText = Fundstelle(_ocrCache.Hole(pfad), OcrSuchText),
-                    Thumb = LadeThumb(pfad)
-                }, 1f));
+                    string pfad = treffer[i];
+                    liste.Add((new SuchErgebnis
+                    {
+                        Path = pfad,
+                        DateiName = Path.GetFileName(pfad),
+                        ProzentText = Fundstelle(_ocrCache.Hole(pfad), suchText),
+                        Thumb = thumbs[i]
+                    }, 1f));
+                }
+
+                await FuegeErgebnisseEinAsync(liste, token: token);
+
+                OcrStatus = $"{treffer.Count} Treffer für „{suchText}“.";
+                SucheStatus = OcrStatus;
+
+                CommandExecuteTrefferUebernehmenCommand?.NotifyCanExecuteChanged();
             }
-
-            await FuegeErgebnisseEinAsync(liste);
-
-            OcrStatus = $"{treffer.Count} Treffer für „{OcrSuchText}“.";
-            SucheStatus = OcrStatus;
-
-            CommandExecuteTrefferUebernehmenCommand?.NotifyCanExecuteChanged();
+            catch (OperationCanceledException)
+            {
+                OcrStatus = $"Suche nach „{suchText}“ abgebrochen.";
+            }
         }
 
         #region Erkannter Text des gewählten Bildes

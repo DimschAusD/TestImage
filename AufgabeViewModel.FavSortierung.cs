@@ -193,8 +193,9 @@ namespace TestImage
                 return;
             }
 
+            await BrichAndereSuchenAbAsync(TrefferHerkunft.FavSortierung);
             SuchErgebnisse.Clear();
-            LeereTrefferCache();
+            LeereTrefferCache(TrefferHerkunft.FavSortierung);
             ErgebnisseSindFavSortierung = false;
             CommandExecuteTrefferUebernehmenCommand?.NotifyCanExecuteChanged();
             SchliesseIndexOrdnerKarte();

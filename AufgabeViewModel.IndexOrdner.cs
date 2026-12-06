@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.IO.Enumeration;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -298,6 +299,504 @@ namespace TestImage
             return treffer;
         }
 
+        #region Ordnerbaum indexieren
+
+        /// <summary>
+        /// Nicht während eines Abgleichs und nicht neben einem anderen Indexlauf — beide
+        /// teilen sich die Platte und die Fortschrittsanzeige.
+        /// </summary>
+        private bool CanExecuteOrdnerBaumIndexieren() => !PrüfungLäuft && !IndexLaeuft;
+
+        /// <summary>
+        /// Indexiert einen Ordner samt allen Unterordnern in einem Zug — für Sammlungen aus
+        /// vielen kleinen Ordnern, die man sonst einzeln laden und indexieren müsste.
+        ///
+        /// Erreichbar über den Rechtsklick auf BTN_IndexOrdnerErstellen (Parameter null,
+        /// dann fragt eine Ordnerauswahl) oder durch Ablegen eines Ordners auf dem Knopf
+        /// (Parameter ist der Ordner).
+        ///
+        /// Ziel: Jedes Bild im Baum hat danach einen CLIP-Index, auch die in den Ablagen
+        /// (kein_Fav, Doppelt usw.).
+        /// <list type="number">
+        /// <item>Vorab: Liegt im Baum überhaupt ein Bild? Die Suche hört beim ersten Fund
+        /// auf. Ist ein riesiger Ordner ohne Bilder gewählt, steht das fest, bevor die
+        /// Modelle geladen sind und bevor der Baum Ordner für Ordner abgegangen wird.</item>
+        /// <item>CLIP-Index, Ordner für Ordner, wie sie gefunden werden — die Arbeit beginnt
+        /// nicht erst, wenn der ganze Baum gelesen ist. Ein Ordner ohne Index wird
+        /// indexiert; ein Ordner mit Index wird gegen seinen Bestand abgeglichen
+        /// (<see cref="ImageMatching.Core.ImageIndex.ZaehleAbweichungen"/>) und nur bei
+        /// Abweichungen nachgeführt: neue, geänderte oder gelöschte Bilder. Dabei werden
+        /// nur die neuen und geänderten Bilder gerechnet.</item>
+        /// <item>Körperhaltungen für jeden Ordner, in dem welche fehlen — abgeglichen beim
+        /// Durchlauf in Schritt 2 (<see cref="HaltungsService.ZaehleFehlende"/>), in
+        /// derselben Reihenfolge. Das sind die Ordner mit neuen oder geänderten Bildern und
+        /// alles, was ein früher abgebrochener Haltungs-Durchgang liegen liess. Erst nach
+        /// dem CLIP-Durchgang, damit ein Abbruch hier keinen CLIP-Index kostet.</item>
+        /// </list>
+        /// Die Wasserzeichenprüfung des Einzelknopfs entfällt: Sie liest jedes Bild noch
+        /// einmal von der Platte und ist für die Suche nicht nötig. Nachholen lässt sie
+        /// sich je Ordner über den Einzelknopf.
+        ///
+        /// Übergangen werden nur Systemordner (Papierkorb, System Volume Information) —
+        /// Bilder darin sind gelöschte Bilder.
+        /// </summary>
+        [RelayCommand(CanExecute = nameof(CanExecuteOrdnerBaumIndexieren), IncludeCancelCommand = true)]
+        private async Task CommandExecuteOrdnerBaumIndexieren(string? wurzel, CancellationToken token)
+        {
+            if (string.IsNullOrWhiteSpace(wurzel))
+            {
+                // Eine Ebene über dem geladenen Ordner beginnen: Bei vielen kleinen Ordnern
+                // steckt der geladene meist in dem, der gemeint ist.
+                string? geladen = GeladenerOrdner();
+                string? darueber = string.IsNullOrEmpty(geladen) ? null : Path.GetDirectoryName(geladen);
+
+                var dlg = new Microsoft.Win32.OpenFolderDialog
+                {
+                    Title = "Ordner wählen – er wird samt allen Unterordnern indexiert",
+                    InitialDirectory = darueber ?? geladen ?? string.Empty
+                };
+
+                if (dlg.ShowDialog() != true)
+                {
+                    return;
+                }
+
+                wurzel = dlg.FolderName;
+            }
+
+            IndexLaeuft = true;
+            IndexFortschritt = 0;
+            IndexFortschrittText = "Suche Bilder …";
+
+            // Sofort zeigen, dass der Abbruch angekommen ist: Was gerade gerechnet wird,
+            // läuft noch bis zur nächsten Prüfstelle.
+            using var abbruchMeldung = token.Register(() =>
+                IndexFortschrittText = "Breche ab …");
+
+            // CLIP neu indexiert oder nachgeführt.
+            var bearbeitet = new List<string>();
+            int nachgeführt = 0;
+
+            // Ordner, in denen Körperhaltungen fehlen — unabhängig davon, ob CLIP dort
+            // gearbeitet hat. Sonst holte kein Lauf mehr nach, was ein abgebrochener
+            // Haltungs-Durchgang liegen liess: Der CLIP-Index wäre ja vollständig.
+            var haltungsOrdner = new List<string>();
+            var vorhanden = new List<string>();
+            int berechnet = 0;
+            int durchsucht = 0;
+            int haltungFertig = 0;
+            bool imHaltungsDurchgang = false;
+            int fehler = 0;
+            string letzterFehler = string.Empty;
+            string? angefangen = null;
+            string? bildOrdner = AktuellerBildOrdner();
+
+            try
+            {
+                if (!await Task.Run(() => BaumHatBilder(wurzel, token), token))
+                {
+                    IndexFortschrittText = "Dort liegen keine Bilder – auch nicht in den Unterordnern.";
+                    return;
+                }
+
+                IndexFortschrittText = "Lade KI-Modelle …";
+                await StelleClipBereitAsync();
+                if (!_bildAnalyse.Bereit)
+                {
+                    IndexFortschrittText = "CLIP-Modelle nicht gefunden (models-Ordner).";
+                    return;
+                }
+
+                // Vorab, weil der Durchlauf je Ordner auch die Haltungen abgleicht. Ohne
+                // Modelle gibt es keinen Haltungs-Durchgang, dann entfällt auch der Abgleich.
+                var haltungen = HaltungsDienst;
+                HaltungsService? haltungsAbgleich =
+                    await Task.Run(() => haltungen.Verfuegbar, token) ? haltungen : null;
+
+                // ── Durchgang 1: CLIP-Index, Ordner für Ordner, wie sie gefunden werden ──
+                //
+                // Tiefe zuerst, Unterordner nach Namen: So läuft die Arbeit in der
+                // Reihenfolge, in der der Explorer die Ordner zeigt.
+                var stapel = new Stack<string>();
+                stapel.Push(wurzel);
+
+                while (stapel.Count > 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    string aktuell = stapel.Pop();
+                    durchsucht++;
+
+                    IndexFortschritt = 0;
+                    IndexFortschrittText =
+                        $"Durchsuche „{Path.GetFileName(aktuell)}“ … ({durchsucht} Ordner durchgesehen, {bearbeitet.Count} indexiert)";
+
+                    // Jeder Gang zur Platte im Hintergrund — auf einer langsamen Platte
+                    // stünde sonst das Fenster.
+                    var befund = await Task.Run(() => PruefeOrdnerFuerIndex(aktuell, haltungsAbgleich, token), token);
+
+                    for (int u = befund.Unterordner.Count - 1; u >= 0; u--)
+                    {
+                        stapel.Push(befund.Unterordner[u]);
+                    }
+
+                    if (befund.HaltungenFehlend > 0)
+                    {
+                        haltungsOrdner.Add(aktuell);
+                    }
+
+                    // Weder Bilder noch Index: nichts zu tun. Index ohne Abweichung: vollständig.
+                    if (befund.Abweichungen == 0)
+                    {
+                        if (befund.HatIndex)
+                        {
+                            vorhanden.Add(aktuell);
+                        }
+
+                        continue;
+                    }
+
+                    bool neu = !befund.HatIndex;
+                    string kopf = neu
+                        ? $"Ordner {bearbeitet.Count + 1} „{Path.GetFileName(aktuell)}“"
+                        : $"Ordner {bearbeitet.Count + 1} „{Path.GetFileName(aktuell)}“ ({befund.Abweichungen} Abweichungen zum Index)";
+                    IndexFortschrittText = $"{kopf} – starte …";
+                    var ordnerUhr = System.Diagnostics.Stopwatch.StartNew();
+
+                    // Im UI-Faden angelegt: Progress meldet in den Faden zurück, in dem es
+                    // entstand.
+                    var fortschritt = new Progress<(int done, int total, string file)>(p =>
+                    {
+                        // Nachzügler nach dem Abbruch überschrieben sonst „Breche ab …".
+                        if (token.IsCancellationRequested)
+                        {
+                            return;
+                        }
+
+                        IndexFortschritt = p.total > 0 ? 100.0 * p.done / p.total : 0;
+
+                        int restSek = 0;
+                        if (p.done > 0 && p.total > 0)
+                        {
+                            double proSek = p.done / Math.Max(ordnerUhr.Elapsed.TotalSeconds, 0.001);
+                            restSek = (int)Math.Ceiling((p.total - p.done) / Math.Max(proSek, 0.001));
+                        }
+
+                        string rest = FormatiereRestzeit(restSek);
+                        IndexFortschrittText = rest.Length > 0
+                            ? $"{kopf} – Indexiere {p.done}/{p.total} – noch ~{rest}"
+                            : $"{kopf} – Indexiere {p.done}/{p.total}…";
+                    });
+
+                    angefangen = aktuell;
+                    try
+                    {
+                        int anzahl = await _bildAnalyse.IndexiereOrdnerAsync(aktuell, fortschritt, token);
+
+                        // Vor der Abbruchprüfung: Was geschrieben ist, gehört ins Verzeichnis.
+                        IndexOrdnerVerzeichnis.Merke(aktuell, anzahl);
+                        token.ThrowIfCancellationRequested();
+
+                        bearbeitet.Add(aktuell);
+                        if (!neu)
+                        {
+                            nachgeführt++;
+                        }
+
+                        berechnet += _bildAnalyse.LetzteVerarbeiteteBilder;
+                        angefangen = null;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        // Ein unlesbarer Ordner hält den Rest nicht auf.
+                        fehler++;
+                        angefangen = null;
+                        letzterFehler = $"„{Path.GetFileName(aktuell)}“: {ex.Message}";
+                    }
+                }
+
+                // ── Durchgang 2: Körperhaltungen für jeden Ordner, in dem welche fehlen ──
+                //
+                // Darunter alle Ordner mit neuen oder geänderten Bildern aus Durchgang 1,
+                // und dazu, was ein früher abgebrochener Durchgang 2 liegen liess.
+                if (haltungsAbgleich is not null && haltungsOrdner.Count > 0)
+                {
+                    imHaltungsDurchgang = true;
+                    var hUhr = System.Diagnostics.Stopwatch.StartNew();
+
+                    for (int i = 0; i < haltungsOrdner.Count; i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+
+                        string ordner = haltungsOrdner[i];
+                        string kopf = $"Körperhaltungen, Ordner {i + 1}/{haltungsOrdner.Count} „{Path.GetFileName(ordner)}“";
+                        int nr = i;
+
+                        IndexFortschritt = 100.0 * nr / haltungsOrdner.Count;
+                        IndexFortschrittText = $"{kopf} …";
+
+                        // Hier ist die Gesamtzahl bekannt, also ein Balken und eine Restzeit
+                        // über alle Ordner dieses Durchgangs.
+                        var hFortschritt = new Progress<(int Fertig, int Gesamt)>(p =>
+                        {
+                            if (token.IsCancellationRequested)
+                            {
+                                return;
+                            }
+
+                            double imOrdner = p.Gesamt > 0 ? (double)p.Fertig / p.Gesamt : 0;
+                            double anteil = (nr + imOrdner) / haltungsOrdner.Count;
+                            IndexFortschritt = 100.0 * anteil;
+
+                            int restSek = anteil > 0.001
+                                ? (int)Math.Ceiling(hUhr.Elapsed.TotalSeconds * (1 - anteil) / anteil)
+                                : 0;
+                            string rest = FormatiereRestzeit(restSek);
+
+                            IndexFortschrittText = rest.Length > 0
+                                ? $"{kopf} – {p.Fertig}/{p.Gesamt} – insgesamt noch ~{rest}"
+                                : $"{kopf} – {p.Fertig}/{p.Gesamt}…";
+                        });
+
+                        try
+                        {
+                            await Task.Run(() => haltungsAbgleich.BestimmeOrdner(ordner, hFortschritt, token), token);
+                            token.ThrowIfCancellationRequested();
+                            haltungFertig++;
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            fehler++;
+                            letzterFehler = $"„{Path.GetFileName(ordner)}“ (Körperhaltungen): {ex.Message}";
+                        }
+                    }
+                }
+
+                IndexFortschritt = 100;
+
+                string schonDaText = vorhanden.Count == 0
+                    ? string.Empty
+                    : vorhanden.Count == 1
+                        ? " 1 Ordner war schon vollständig indexiert."
+                        : $" {vorhanden.Count} Ordner waren schon vollständig indexiert.";
+
+                string fehlerText = fehler == 0
+                    ? string.Empty
+                    : fehler == 1
+                        ? $" 1 Fehler – {letzterFehler}"
+                        : $" {fehler} Fehler, zuletzt {letzterFehler}";
+
+                if (bearbeitet.Count == 0 && haltungsOrdner.Count == 0 && fehler == 0)
+                {
+                    IndexFortschrittText = vorhanden.Count == 0
+                        ? "Dort liegen keine lesbaren Bilder."
+                        : "Nichts zu tun:" + schonDaText;
+                    return;
+                }
+
+                string haltungText = haltungFertig == 0
+                    ? string.Empty
+                    : haltungFertig == 1
+                        ? " Körperhaltungen in 1 Ordner ergänzt."
+                        : $" Körperhaltungen in {haltungFertig} Ordnern ergänzt.";
+
+                int neuIndexiert = bearbeitet.Count - nachgeführt;
+                var teile = new List<string>();
+                if (neuIndexiert > 0)
+                {
+                    teile.Add($"{neuIndexiert} Ordner neu indexiert");
+                }
+
+                if (nachgeführt > 0)
+                {
+                    teile.Add($"{nachgeführt} Ordner nachgeführt");
+                }
+
+                // Waren alle CLIP-Indexe vollständig, steht das schon in schonDaText.
+                string clipText = teile.Count == 0
+                    ? string.Empty
+                    : $" {string.Join(", ", teile)}, {berechnet} Bilder berechnet.";
+
+                IndexFortschrittText = $"Fertig:{clipText}{haltungText}{schonDaText}{fehlerText}";
+
+                if (_alleSuchTreffer.Count > 0)
+                {
+                    SucheStatus = "Index aktualisiert – Treffer noch vom vorigen Stand, für neue Bilder erneut suchen.";
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                if (imHaltungsDurchgang)
+                {
+                    IndexFortschrittText =
+                        $"Körperhaltungen abgebrochen nach {haltungFertig} von {haltungsOrdner.Count} Ordnern. "
+                        + "Die CLIP-Indexe sind fertig; die fehlenden Haltungen holt der nächste Lauf nach.";
+                }
+                else
+                {
+                    // Der angefangene Ordner hat jetzt eine unvollständige Indexdatei. Der
+                    // nächste Lauf erkennt das am Abgleich und führt ihn nach.
+                    string restText = angefangen is null
+                        ? string.Empty
+                        : $" „{Path.GetFileName(angefangen)}“ ist nur zum Teil indexiert – der nächste Lauf ergänzt den Rest.";
+
+                    IndexFortschrittText = $"Abgebrochen nach {bearbeitet.Count} Ordnern.{restText}";
+                }
+            }
+            catch (Exception ex)
+            {
+                IndexFortschrittText = "Fehler beim Indexieren: " + ex.Message;
+            }
+            finally
+            {
+                IndexOrdnerVerzeichnis.MerkeVorhandene(vorhanden);
+                IndexLaeuft = false;
+                AktualisiereIndexOrdner();
+
+                // Lag der Ordner des gewählten Bildes im Baum, hat er jetzt einen Index:
+                // „Schema-ähnlich" freischalten und die Filter nachziehen.
+                if (!string.IsNullOrEmpty(bildOrdner)
+                    && bearbeitet.Contains(bildOrdner, StringComparer.OrdinalIgnoreCase))
+                {
+                    PruefeAktuellerOrdnerIndiziert(erzwingen: true);
+                    AktualisiereFilterOptionen();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Versteckte Einträge gehören dazu — dieselbe Auswahl wie <c>Directory.EnumerateFiles</c>
+        /// im Index, sonst wiche der Abgleich vom Indexlauf ab. Unzugängliches wird
+        /// übergangen statt den ganzen Lauf abzubrechen.
+        /// </summary>
+        private static readonly EnumerationOptions BaumOptionen = new()
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = 0,
+        };
+
+        private static readonly EnumerationOptions OrdnerOptionen = new()
+        {
+            RecurseSubdirectories = false,
+            IgnoreInaccessible = true,
+            AttributesToSkip = 0,
+        };
+
+        /// <summary>
+        /// Systemordner (Papierkorb, System Volume Information) nicht betreten: Bilder im
+        /// Papierkorb sind gelöschte Bilder.
+        /// </summary>
+        private static bool IstDurchsuchbar(FileAttributes attribute)
+            => (attribute & FileAttributes.System) == 0;
+
+        /// <summary>
+        /// Liegt irgendwo im Baum ein Bild, das der Index aufnimmt? Hört beim ersten Fund
+        /// auf. Die Aufzählung arbeitet einen Ordner ganz ab, bevor sie in Unterordner geht —
+        /// Bilder direkt in der Wurzel sind also sofort gefunden.
+        /// </summary>
+        private static bool BaumHatBilder(string wurzel, CancellationToken token)
+        {
+            var suche = new FileSystemEnumerable<bool>(
+                wurzel,
+                (ref FileSystemEntry _) => true,
+                BaumOptionen)
+            {
+                ShouldIncludePredicate = (ref FileSystemEntry e) =>
+                    !e.IsDirectory && ImageMatching.Core.ImageIndex.IstIndexBild(e.FileName),
+                ShouldRecursePredicate = (ref FileSystemEntry e) =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    return IstDurchsuchbar(e.Attributes);
+                },
+            };
+
+            return suche.Any();
+        }
+
+        /// <summary>Ein Ordner beim Durchlaufen des Baums.</summary>
+        /// <param name="Abweichungen">
+        /// Was ein Indexlauf hier ändern würde; 0 = nichts zu tun. Ohne Index ist das die
+        /// Zahl der Bilder.
+        /// </param>
+        /// <param name="HaltungenFehlend">Bilder ohne gültige Körperhaltung; 0 auch, wenn nicht geprüft wurde.</param>
+        /// <param name="Unterordner">Nach Namen sortiert, in dieser Reihenfolge abzuarbeiten.</param>
+        private sealed record OrdnerBefund(bool HatIndex, int Abweichungen, int HaltungenFehlend, List<string> Unterordner);
+
+        /// <summary>
+        /// Liest einen Ordner in einem einzigen Durchgang: Bilder mit Grösse und
+        /// Änderungszeit, dazu die Unterordner. Liegt ein Index da, wird er gegen die Bilder
+        /// abgeglichen, ebenso die Körperhaltungen. Ein unzugänglicher Ordner liefert einfach
+        /// nichts — der Rest läuft weiter.
+        /// </summary>
+        /// <param name="haltungen">Null = Körperhaltungen nicht abgleichen (Modelle fehlen).</param>
+        private static OrdnerBefund PruefeOrdnerFuerIndex(string ordner, HaltungsService? haltungen, CancellationToken token)
+        {
+            var bilder = new List<(string Pfad, long Groesse, long Ticks)>();
+            var unterordner = new List<string>();
+            bool hatIndex = false;
+            int abweichungen = 0;
+            int haltungenFehlend = 0;
+
+            try
+            {
+                var eintraege = new FileSystemEnumerable<(bool IstOrdner, string Pfad, long Groesse, long Ticks)>(
+                    ordner,
+                    (ref FileSystemEntry e) => e.IsDirectory
+                        ? (true, e.ToFullPath(), 0L, 0L)
+                        : (false, e.ToFullPath(), e.Length, e.LastWriteTimeUtc.UtcTicks),
+                    OrdnerOptionen)
+                {
+                    ShouldIncludePredicate = (ref FileSystemEntry e) => e.IsDirectory
+                        ? IstDurchsuchbar(e.Attributes)
+                        : ImageMatching.Core.ImageIndex.IstIndexBild(e.FileName),
+                };
+
+                foreach (var e in eintraege)
+                {
+                    if (e.IstOrdner)
+                    {
+                        unterordner.Add(e.Pfad);
+                    }
+                    else
+                    {
+                        bilder.Add((e.Pfad, e.Groesse, e.Ticks));
+                    }
+                }
+
+                unterordner.Sort(StringComparer.OrdinalIgnoreCase);
+                token.ThrowIfCancellationRequested();
+
+                string cache = Path.Combine(ordner, BildAnalyseService.CacheDateiName);
+                hatIndex = File.Exists(cache);
+                abweichungen = hatIndex
+                    ? ImageMatching.Core.ImageIndex.ZaehleAbweichungen(cache, bilder)
+                    : bilder.Count;
+
+                token.ThrowIfCancellationRequested();
+                haltungenFehlend = haltungen?.ZaehleFehlende(bilder) ?? 0;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // Zugriff verweigert o. ä. – diesen Zweig auslassen.
+            }
+
+            return new OrdnerBefund(hatIndex, abweichungen, haltungenFehlend, unterordner);
+        }
+
+        #endregion
+
         #region Suchbereich
 
         /// <summary>
@@ -337,6 +836,7 @@ namespace TestImage
         {
             OnPropertyChanged(nameof(SuchbereichText));
             OnPropertyChanged(nameof(SchemaKnopfText));
+            OnPropertyChanged(nameof(SuchfeldBereichText));
             OnPropertyChanged(nameof(BereichZweigText));
             OnPropertyChanged(nameof(BereichAlleText));
             OnPropertyChanged(nameof(BereichIstOrdner));
@@ -358,9 +858,20 @@ namespace TestImage
         /// </summary>
         public string SchemaKnopfText => Suchbereich switch
         {
-            BereichZweig => $"Schema-ähnlich · Zweig ({ErmittleSuchOrdner().Count})",
-            BereichAlle => $"Schema-ähnlich · alle ({ErmittleSuchOrdner().Count})",
-            _ => "Schema-ähnlich"
+            BereichZweig => $"Ähnliche Bilder · Zweig ({ErmittleSuchOrdner().Count})",
+            BereichAlle => $"Ähnliche Bilder · alle ({ErmittleSuchOrdner().Count})",
+            _ => "Ähnliche Bilder"
+        };
+
+        /// <summary>
+        /// Beschriftung des Bereich-Chips im Suchfeld (MNU_SuchbereichFeld). Kurz, weil das
+        /// Feld schmal ist; die Anzahl steht dabei, sobald mehr als ein Ordner gemeint ist.
+        /// </summary>
+        public string SuchfeldBereichText => Suchbereich switch
+        {
+            BereichZweig => $"Zweig · {ErmittleSuchOrdner().Count}",
+            BereichAlle => $"alle · {ErmittleSuchOrdner().Count}",
+            _ => "Ordner"
         };
 
         public string BereichZweigText => $"mit Unterordnern ({ZaehleOrdner(BereichZweig)})";
@@ -430,9 +941,9 @@ namespace TestImage
         ///
         /// <b>Die Ablagen dieser Anwendung werden mitgesucht</b>, sofern sie indiziert
         /// sind — keine Ausschlussliste. In <c>bekannt</c> steht nur, was eine Indexdatei
-        /// besitzt, und die entsteht ausschliesslich dadurch, dass der Ordner geladen und
-        /// ausdrücklich indiziert wurde. Ein <c>kein_Fav</c> kommt also nie versehentlich
-        /// hinein — wer es indiziert, will die Nachlese: das noch liegengebliebene Bild
+        /// besitzt, und die entsteht ausschliesslich durch ausdrückliches Indexieren — des
+        /// geladenen Ordners oder eines gewählten Ordnerbaums. Ein <c>kein_Fav</c> kommt
+        /// also nie versehentlich hinein — wer es indiziert, will die Nachlese: das noch liegengebliebene Bild
         /// als Anfrage nehmen und seine schon weggelegten Geschwister wiederfinden. Ein
         /// Ausschluss nähme genau die heraus, und der Zweig schrumpfte auf den
         /// Ausgangsordner zurück.

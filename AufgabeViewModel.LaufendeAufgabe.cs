@@ -227,6 +227,11 @@ namespace TestImage
                 return CommandExecuteOrdnerIndexierenCancelCommand;
             }
 
+            if (CommandExecuteOrdnerBaumIndexierenCommand.IsRunning)
+            {
+                return CommandExecuteOrdnerBaumIndexierenCancelCommand;
+            }
+
             if (CommandExecuteWasserzeichenMaskeLernenCommand.IsRunning)
             {
                 return CommandExecuteWasserzeichenMaskeLernenCancelCommand;
@@ -285,10 +290,54 @@ namespace TestImage
         {
             OnPropertyChanged(nameof(TaskleisteLäuft));
             OnPropertyChanged(nameof(TaskleisteFortschritt));
+            AktualisiereWachHalten();
+        }
+
+        /// <summary>
+        /// Zwei Schalter auf dieselbe Eigenschaft: MNI_WindowsWachHalten im Rechtsklickmenü
+        /// des Index-Knopfs, direkt unter „Ordner samt Unterordnern indexieren", und
+        /// CHK_WindowsWachHalten in den Einstellungen (BTN_Einstellungen). Bleibt über den
+        /// Neustart hinaus stehen.
+        /// </summary>
+        [ObservableProperty]
+        public partial bool WindowsWachHalten { get; set; } = Einstellungen.WindowsWachHalten;
+
+        partial void OnWindowsWachHaltenChanged(bool value)
+        {
+            Einstellungen.WindowsWachHalten = value;
+
+            // Auch mitten in einem Lauf: Ausschalten gibt Windows sofort frei.
+            AktualisiereWachHalten();
+        }
+
+        /// <summary>
+        /// Windows wach halten, solange irgendein langer Vorgang läuft — dieselbe Bedingung
+        /// wie das Taskleisten-Symbol, also auch die Dubletten-Vorgänge — sofern
+        /// <see cref="WindowsWachHalten"/> an ist. Begründung bei <see cref="WachHalter"/>.
+        ///
+        /// Kommt die Meldung aus einem Hintergrundfaden, wird in den UI-Faden umgeleitet und
+        /// der Zustand dort frisch gelesen, nicht der Wert von damals mitgegeben: Sonst
+        /// könnte ein verspätetes „läuft" ein schon gemeldetes „fertig" überholen, und
+        /// Windows bliebe wach.
+        /// </summary>
+        private void AktualisiereWachHalten()
+        {
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher is not null && !dispatcher.CheckAccess())
+            {
+                dispatcher.BeginInvoke(new Action(AktualisiereWachHalten));
+                return;
+            }
+
+            WachHalter.Setze(WindowsWachHalten && TaskleisteLäuft);
         }
 
         partial void OnPrüfungLäuftChanged(bool value) => MeldeAufgabeGeaendert();
-        partial void OnIndexLaeuftChanged(bool value) => MeldeAufgabeGeaendert();
+        partial void OnIndexLaeuftChanged(bool value)
+        {
+            OnPropertyChanged(nameof(OrdnerBrauchtIndexText));
+            MeldeAufgabeGeaendert();
+        }
         partial void OnIndexFortschrittChanged(double value) => MeldeAufgabeGeaendert();
         partial void OnIndexFortschrittTextChanged(string value) => MeldeAufgabeGeaendert();
         partial void OnPercentageValueVerschiebenChanged(double value) => MeldeAufgabeGeaendert();
