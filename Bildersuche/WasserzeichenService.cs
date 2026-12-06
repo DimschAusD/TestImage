@@ -1041,7 +1041,20 @@ namespace TestImage.Bildersuche
         /// </summary>
         public static int ZähleBilder(string ordner) => SammleBilder(ordner).Count;
 
-        private static List<string> SammleBilder(string ordner)
+        /// <summary>True, wenn <see cref="SammleBilder"/> diese Datei aufnimmt.</summary>
+        internal static bool IstSammelBild(ReadOnlySpan<char> dateiName)
+        {
+            ReadOnlySpan<char> endung = Path.GetExtension(dateiName);
+            foreach (string e in Bildendungen)
+            {
+                if (endung.Equals(e, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
+        }
+
+        internal static List<string> SammleBilder(string ordner)
         {
             try
             {

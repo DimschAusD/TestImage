@@ -99,11 +99,8 @@
         <!--
             „Erw. Suche" — ein Umschalter in der Kopfleiste, sonst ein RibbonKnopf.
             
-            Vorher trug er einen eigenen Inline-Style aus der Zeit, als die grauen
-            Knöpfe noch über dem Bild schwebten: Rand #33000000, Ecken 5, graues
-            Überfahren. Zwischen „Ansicht aktualisieren" (Ecken 6, grünes Überfahren,
-            Rand wird doppelt dick) und dem Filterfeld war er damit der einzige, der
-            eine andere Sprache sprach.
+            Er spricht dieselbe Sprache wie sein Nachbar „Ansicht aktualisieren":
+            Ecken 6, grünes Überfahren, Rand wird doppelt dick.
             
             Der Dauerzustand hängt nicht nur an der Farbe, sondern am doppelt dicken
             Rand — dieselbe Regel wie bei RibbonKnopf. Er sieht damit aus wie ein
@@ -2388,11 +2385,16 @@
                 
                 Dass hier immer nur ein Vorgang stehen kann, sichern die CanExecute-
                 Sperren der schweren Befehle — sonst liefe einer davon unsichtbar weiter.
+
+                Feste Breite, damit die Karte nicht mit jeder Zahl zuckt. 380 reicht für
+                die längste Laufmeldung „Prüfe auf bekannte Wasserzeichen 12345/16789 –
+                noch ~17 min 42 s" (gemessen 334 in Segoe UI 11) samt Innenabstand und
+                Abbrechen-Knopf. Längeres endet mit „…", der volle Text steht im Tooltip.
             -->
             <Border
                 x:Name="BRD_AufgabeFortschritt"
                 Grid.Column="2"
-                Width="280"
+                Width="380"
                 Height="38"
                 Margin="0,4,0,0"
                 Padding="8,2,4,2"
@@ -2482,7 +2484,8 @@
                             FontSize="11"
                             Foreground="#FF1F2937"
                             Text="{Binding AufgabeText}"
-                            TextTrimming="CharacterEllipsis" />
+                            TextTrimming="CharacterEllipsis"
+                            ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
 
                         <!--
                             IsIndeterminate: In der Anlaufphase gibt es nichts zu zählen —
@@ -2506,40 +2509,52 @@
                     <Button
                         x:Name="BTN_AufgabeAbbrechen"
                         Grid.Column="1"
-                        Width="20"
-                        Height="20"
+                        Width="22"
+                        Height="22"
                         Margin="6,0,0,0"
                         VerticalAlignment="Center"
                         Command="{Binding CommandExecuteAufgabeAbbrechenCommand}"
                         Cursor="Hand"
                         ToolTip="Laufenden Vorgang abbrechen"
                         Visibility="{Binding AufgabeAbbrechbar, Converter={StaticResource CLconverterVisiblityBoolian}}">
+                        <!--
+                            Ruhend als richtiger Knopf: hellgrau gefüllt mit Rand und dunklem
+                            Kreuz. Nur grau auf weiss sah das Kreuz ausgegraut aus, als wäre
+                            Abbrechen gerade nicht möglich. Unter der Maus wird es rot —
+                            Abbrechen verwirft den laufenden Vorgang.
+                        -->
                         <Button.Style>
                             <Style TargetType="{x:Type Button}">
-                                <Setter Property="Background" Value="Transparent" />
-                                <Setter Property="Foreground" Value="#FF6B6B6B" />
+                                <Setter Property="Background" Value="#FFF3F4F6" />
+                                <Setter Property="BorderBrush" Value="#FFCBD5E1" />
+                                <Setter Property="Foreground" Value="#FF1F2937" />
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="{x:Type Button}">
                                             <Border
                                                 x:Name="BRD_AbbrechenFlaeche"
                                                 Background="{TemplateBinding Background}"
-                                                CornerRadius="4">
+                                                BorderBrush="{TemplateBinding BorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="5">
                                                 <TextBlock
+                                                    x:Name="TXT_AbbrechenKreuz"
                                                     HorizontalAlignment="Center"
                                                     VerticalAlignment="Center"
                                                     FontFamily="Segoe MDL2 Assets"
                                                     FontSize="10"
+                                                    FontWeight="Bold"
                                                     Foreground="{TemplateBinding Foreground}"
                                                     Text="&#xE711;" />
                                             </Border>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="BRD_AbbrechenFlaeche" Property="Background" Value="#FFF3F4F6" />
+                                                    <Setter TargetName="BRD_AbbrechenFlaeche" Property="Background" Value="#FFFDECEC" />
+                                                    <Setter TargetName="BRD_AbbrechenFlaeche" Property="BorderBrush" Value="#FFF5B5B5" />
                                                     <Setter Property="Foreground" Value="#FFB03030" />
                                                 </Trigger>
                                                 <Trigger Property="IsPressed" Value="True">
-                                                    <Setter TargetName="BRD_AbbrechenFlaeche" Property="Background" Value="#FFE9EBEF" />
+                                                    <Setter TargetName="BRD_AbbrechenFlaeche" Property="Background" Value="#FFFAD4D4" />
                                                 </Trigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
@@ -4973,9 +4988,36 @@
                 Height="28"
                 Margin="4,0,0,0"
                 Command="{Binding CommandExecuteAlleBilderNeuEinlesenCommand, Mode=OneWay}"
+                ContextMenuService.ShowOnDisabled="True"
                 Cursor="Hand"
                 Style="{StaticResource RibbonKnopf}"
-                ToolTip="Alle Bilder neu einlesen">
+                ToolTip="{Binding AktualisierenHinweis}"
+                ToolTipService.ShowOnDisabled="True">
+                <!--
+                    Rückweg nach einem Ausflug über Suchtreffer. Auch am gesperrten Knopf:
+                    Nach „Ansicht aktualisieren" im fremden Ordner ist die Liste vollständig
+                    und der Knopf grau, der Rückweg aber gerade dann gefragt.
+                -->
+                <Button.ContextMenu>
+                    <ContextMenu x:Name="CTX_BilderAktualisieren">
+                        <MenuItem
+                            x:Name="MNI_ZurueckZumAusgangsordner"
+                            Command="{Binding CommandExecuteZurueckZumAusgangsordnerCommand}"
+                            ToolTip="{Binding AusgangsOrdner}">
+                            <!--  TextBlock statt Text-Header: Sonst wird der erste „_“ im Ordnernamen als Tastenkürzel verschluckt  -->
+                            <MenuItem.Header>
+                                <TextBlock x:Name="TXT_ZurueckZumAusgangsordner" Text="{Binding ZurueckZumAusgangsordnerText}" />
+                            </MenuItem.Header>
+                            <MenuItem.Icon>
+                                <TextBlock
+                                    x:Name="TXT_ZurueckZumAusgangsordnerIcon"
+                                    FontFamily="Segoe MDL2 Assets"
+                                    FontSize="13"
+                                    Text="&#xE72B;" />
+                            </MenuItem.Icon>
+                        </MenuItem>
+                    </ContextMenu>
+                </Button.ContextMenu>
                 <StackPanel x:Name="STP_BilderAktualisieren" Orientation="Horizontal">
                     <!--
                         Feste 26 statt Auto: Eingeklappt misst der Knopf genau 28
@@ -5486,6 +5528,22 @@
                             Foreground="#FF555555"
                             IsChecked="{Binding ClipVorladen, Mode=TwoWay}"
                             ToolTip="Aus: Das Modell lädt erst, wenn eine Suche oder Analyse es braucht (Standard). Ein: Es lädt im Hintergrund, sobald das erste Bild angezeigt ist – die erste Suche antwortet dann sofort, dafür belegen die Modelle (rund 580 MB) von Anfang an Speicher." />
+
+                        <!--
+                            Wachhalten: dieselbe Eigenschaft wie MNI_WindowsWachHalten im Rechtsklickmenü
+                            des Index-Knopfs. Dort steht sie beim langen Lauf, hier bei den übrigen
+                            Schaltern der Anwendung – beide Haken folgen einander.
+                        -->
+                        <CheckBox
+                            x:Name="CHK_WindowsWachHalten"
+                            Margin="0,8,0,0"
+                            VerticalContentAlignment="Center"
+                            Content="Windows wach halten, solange ein Vorgang läuft"
+                            FontFamily="Segoe UI"
+                            FontSize="13"
+                            Foreground="#FF555555"
+                            IsChecked="{Binding WindowsWachHalten, Mode=TwoWay}"
+                            ToolTip="Ein (Standard): Windows geht während eines langen Vorgangs – Indexieren, Abgleiche, Dubletten – nicht von selbst in den Energiesparmodus. Sonst kann eine externe USB-Platte danach verschwunden sein. Der Bildschirm darf weiter ausgehen, und von Hand lässt sich Windows weiterhin schlafen legen. Auch im Rechtsklickmenü des Index-Knopfs." />
                     </StackPanel>
                 </Border>
             </Popup>

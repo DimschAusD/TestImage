@@ -39,6 +39,29 @@ namespace TestImage
             public bool OrdnerKarteEingeklappt { get; set; }
 
             public bool ClipVorladen { get; set; }
+
+            /// <summary>Vorgabe an: Fehlt das Feld in einer älteren Datei, bleibt dieser Wert.</summary>
+            public bool WindowsWachHalten { get; set; } = true;
+        }
+
+        /// <summary>
+        /// Windows während langer Vorgänge nicht von selbst einschlafen lassen. Gehört zum
+        /// Rechner: ob dort eine externe Platte hängt, die das Einschlafen nicht verträgt.
+        /// </summary>
+        internal static bool WindowsWachHalten
+        {
+            get => Hole().WindowsWachHalten;
+            set
+            {
+                var inhalt = Hole();
+                if (inhalt.WindowsWachHalten == value)
+                {
+                    return;
+                }
+
+                inhalt.WindowsWachHalten = value;
+                Speichere();
+            }
         }
 
         /// <summary>

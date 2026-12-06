@@ -22,7 +22,7 @@ namespace TestImage.Bildersuche
         /// hält die Datei offen, bis der Sammler ihn abräumt — und diese Anwendung
         /// verschiebt und löscht Bilder laufend.
         /// </summary>
-        private static (int Breite, int Hoehe) LiesAbmessungen(string path)
+        internal static (int Breite, int Hoehe) LiesAbmessungen(string path)
         {
             try
             {

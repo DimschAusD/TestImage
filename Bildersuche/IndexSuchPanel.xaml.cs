@@ -25,10 +25,10 @@ namespace TestImage.Bildersuche
 
         private void BegriffChip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            if (sender is FrameworkElement fe && fe.DataContext is string chipText &&
+            if (sender is FrameworkElement fe && fe.DataContext is ErkannterBegriff chip &&
                 DataContext is AufgabeViewModel vm)
             {
-                vm.CommandExecuteBegriffHeatmapCommand.Execute(chipText);
+                vm.CommandExecuteBegriffHeatmapCommand.Execute(chip);
                 e.Handled = true;
             }
         }
@@ -62,13 +62,30 @@ namespace TestImage.Bildersuche
             e.Handled = true;
         }
 
+        /// <summary>
+        /// Die Begriffe-Fläche wächst mit, schrumpft aber nicht mehr.
+        ///
+        /// Bei jedem Bildwechsel leert die Analyse die Begriffe und füllt sie danach neu,
+        /// mal mit zwei, mal mit fünf Zeilen. Jede andere Zeilenzahl schöbe alles darunter
+        /// auf und ab — auch die Trefferliste, durch die man sich gerade klickt. Mit der
+        /// gemerkten Höchsthöhe als Mindesthöhe steht sie still; Platz bleibt höchstens
+        /// leer, wenn ein Bild weniger Begriffe hat.
+        /// </summary>
+        private void ErkannteBegriffe_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (e.HeightChanged && IC_ErkannteBegriffe.ActualHeight > IC_ErkannteBegriffe.MinHeight)
+            {
+                IC_ErkannteBegriffe.MinHeight = IC_ErkannteBegriffe.ActualHeight;
+            }
+        }
+
         private void BegriffChip_AlleAnzeigen(object sender, RoutedEventArgs e)
         {
             if (sender is MenuItem mi &&
-                mi.DataContext is string chipText &&
+                mi.DataContext is ErkannterBegriff chip &&
                 DataContext is AufgabeViewModel vm)
             {
-                vm.CommandExecuteBegriffSucheCommand.Execute(chipText);
+                vm.CommandExecuteBegriffSucheCommand.Execute(chip);
             }
         }
     }

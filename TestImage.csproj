@@ -173,6 +173,26 @@
   <ItemGroup>
     <ClipModel Include="models\clip-vit-b32-vision.onnx" Condition="Exists('models\clip-vit-b32-vision.onnx')" />
     <ClipModel Include="models\clip-text.onnx" Condition="Exists('models\clip-text.onnx')" />
+
+    <!--
+      Personen-Erkenner für den Personenfilter von „Ähnliche Form" (YOLOX-S, Apache-2.0,
+      34 MB). Freiwillig wie die CLIP-Gewichte und ebenso in der .gitignore: Fehlt er,
+      sucht „Ähnliche Form" ohne Personenfilter. Läuft über dieselbe Kopierstrecke, daher
+      der Item-Name.
+    -->
+    <ClipModel Include="models\yolox_s.onnx" Condition="Exists('models\yolox_s.onnx')" />
+
+    <!--
+      Körperpunkte für den Knopf „Ähnliche Form" (RTMPose-m body7, OpenMMLab,
+      Apache-2.0, 54 MB). Freiwillig wie YOLOX; fehlt er, meldet „Ähnliche Form" das.
+    -->
+    <ClipModel Include="models\rtmpose-m_body7.onnx" Condition="Exists('models\rtmpose-m_body7.onnx')" />
+
+    <!--
+      Zweite Stufe für unsichere Figuren (RTMPose-l body7, 288×384, OpenMMLab, Apache-2.0,
+      111 MB). Freiwillig; fehlt er, setzt m allein die Punkte.
+    -->
+    <ClipModel Include="models\rtmpose-l_body7.onnx" Condition="Exists('models\rtmpose-l_body7.onnx')" />
   </ItemGroup>
 
   <!--

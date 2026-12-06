@@ -461,6 +461,13 @@ public sealed class GermanQueryTranslator
         Add("airplane", "flugzeug");
         Add("bicycle", "fahrrad");
         Add("motorcycle", "motorrad");
+
+        // „rad" muss hier stehen: Unübersetzt ginge es als englisches „rad" (= cool) an
+        // CLIP und würde nicht einmal als unbekannt gemeldet.
+        Add("wheel", "rad");
+        Add("wheels", "räder", "raeder");
+        Add("tire", "reifen");
+        Add("shopping cart", "einkaufswagen");
         Add("throne", "thron");
 
         // Essen / Trinken

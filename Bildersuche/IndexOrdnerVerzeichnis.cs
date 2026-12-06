@@ -109,6 +109,39 @@ namespace TestImage.Bildersuche
             Speichere(liste);
         }
 
+        /// <summary>
+        /// Trägt viele Ordner auf einmal nach, deren Indexdatei der Aufrufer schon gesehen
+        /// hat — etwa beim Durchlaufen eines Ordnerbaums.
+        ///
+        /// Nicht <see cref="Merke"/> in einer Schleife: Das prüft je Ordner das
+        /// Dateisystem und schreibt jedes Mal die ganze Liste neu. Bei ein paar hundert
+        /// Ordnern auf einer langsamen Platte stünde dafür der UI-Faden lange still.
+        /// Hier wird einmal geschrieben, geprüft wird gar nicht.
+        /// </summary>
+        internal static void MerkeVorhandene(IEnumerable<string> ordner)
+        {
+            var liste = Hole();
+            var bekannt = new HashSet<string>(liste.Select(e => e.Pfad), StringComparer.OrdinalIgnoreCase);
+            bool neu = false;
+
+            foreach (string pfad in ordner)
+            {
+                if (string.IsNullOrWhiteSpace(pfad) || !bekannt.Add(pfad))
+                {
+                    continue;
+                }
+
+                // Bilderzahl 0 = „nur nachgetragen, nicht gezählt", wie bei Merke.
+                liste.Add(new IndexOrdnerEintrag { Pfad = pfad, Bilder = 0, Stand = DateTime.Now });
+                neu = true;
+            }
+
+            if (neu)
+            {
+                Speichere(liste);
+            }
+        }
+
         /// <summary>Nimmt einen Ordner aus der Liste. Die Indexdatei selbst bleibt liegen.</summary>
         internal static bool Entferne(string? ordner)
         {

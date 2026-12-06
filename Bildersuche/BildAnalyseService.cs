@@ -90,15 +90,19 @@ namespace TestImage.Bildersuche
             if (!await StelleSicherGeladenAsync().ConfigureAwait(false)) return Array.Empty<(string, float)>();
             if (string.IsNullOrEmpty(bildPfad) || !File.Exists(bildPfad)) return Array.Empty<(string, float)>();
 
-            float threshold = minRelevance;
             return await Task.Run(() =>
             {
                 var rgb = WpfImaging.LoadRgb(bildPfad);
                 float[] emb = _cnn!.Describe(rgb);
-                _tagger!.MinRelevance = threshold;
-                return _tagger.DescribeScored(emb, topN);
+                return _tagger!.DescribeScored(emb, topN, minRelevance);
             }).ConfigureAwait(false);
         }
+
+        /// <summary>Untergrenze der Einzelanalyse; darüber filtert erst der Schwellenregler.</summary>
+        public const float ErkennungMindestScore = 0.10f;
+
+        /// <summary>So viele Begriffe liefert die Einzelanalyse höchstens.</summary>
+        public const int ErkennungAnzahl = 20;
 
         /// <summary>
         /// Berechnet eine Heatmap (Ähnlichkeits-Grid) für einen Begriff auf einem Bild.
@@ -148,17 +152,26 @@ namespace TestImage.Bildersuche
         public const string CacheDateiName = ".bildindex.clip.json";
 
         /// <summary>
-        /// Freitextsuche im Index eines Ordners: deutsche Anfrage → Englisch →
-        /// CLIP-Text-Embedding → Vergleich mit den Bild-Embeddings des Ordners.
-        /// Liefert die ähnlichsten Pfade mit Score (leer, wenn nicht indexiert).
+        /// Freitextsuche in den Indexen der angegebenen Ordner: deutsche Anfrage →
+        /// Englisch → CLIP-Text-Embedding → Vergleich mit den Bild-Embeddings.
+        /// Liefert die ähnlichsten Pfade mit Score, über alle Ordner zusammen die besten
+        /// <paramref name="topN"/> (leer, wenn keiner indexiert ist).
+        ///
+        /// Die Werte mehrerer Ordner lassen sich ohne Umrechnung mischen: Es ist der rohe
+        /// Kosinus zwischen Text und Bild, ohne ordnerweise Kalibrierung — 31 % in einem
+        /// Ordner bedeuten dasselbe wie 31 % im anderen.
         /// </summary>
+        /// <param name="ordner">Zu durchsuchende Ordner. Fehlende und solche ohne Index werden übersprungen.</param>
+        /// <param name="fortschritt">Meldet (fertige Ordner, Gesamtzahl).</param>
         public async Task<IReadOnlyList<(string Path, float Score)>> SucheAsync(
-            string ordner, string frageDeutsch, int topN = 40, float minSim = 0f)
+            IReadOnlyList<string> ordner, string frageDeutsch, int topN = 40, float minSim = 0f,
+            IProgress<(int Fertig, int Gesamt)>? fortschritt = null,
+            CancellationToken abbruch = default)
         {
             if (!await StelleSicherGeladenAsync().ConfigureAwait(false))
                 return Array.Empty<(string, float)>();
             if (_text is null || string.IsNullOrWhiteSpace(frageDeutsch) ||
-                string.IsNullOrEmpty(ordner) || !Directory.Exists(ordner))
+                ordner is null || ordner.Count == 0)
                 return Array.Empty<(string, float)>();
 
             return await Task.Run<IReadOnlyList<(string Path, float Score)>>(() =>
@@ -173,20 +186,43 @@ namespace TestImage.Bildersuche
                     .Where(w => !_text.KenntGanzesWort(w))
                     .ToArray();
 
+                // Dieselbe Vorlage wie der OpenVocabTagger ("a photo of {w}"), auch für ein
+                // einzelnes Wort. Mit "a photo of a car" läge der Score ein paar Zehntel
+                // neben dem des Chips "Auto" — ein Bild, das der Chip knapp über der
+                // Schwelle findet, fiele hier knapp darunter, und Suchfeld und Chip
+                // lieferten für dasselbe Wort verschiedene Treffer.
                 int wordCount = englisch.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-                string clipQuery = wordCount == 1 ? $"a photo of a {englisch}"
-                                 : wordCount <= 3 ? $"a photo of {englisch}"
+                string clipQuery = wordCount <= 3 ? $"a photo of {englisch}"
                                  : englisch;
                 float[] vec = _text.Embed(clipQuery);
 
-                var index = new ImageIndex(_cnn!);
-                index.Load(Path.Combine(ordner, CacheDateiName), nurAusDiesemOrdner: true);
-                if (index.Count == 0) return Array.Empty<(string, float)>();
+                // Je Ordner die besten topN, danach über alle zusammen noch einmal: Was
+                // in seinem Ordner nicht unter die besten topN kommt, kann es insgesamt
+                // auch nicht.
+                var treffer = new List<(string Path, float Score)>();
+                int fertig = 0;
 
-                return index.QueryByVector(vec, topN, minSim)
-                    .Select(r => (r.Path, r.Similarity))
+                foreach (string o in ordner)
+                {
+                    abbruch.ThrowIfCancellationRequested();
+
+                    string cache = Path.Combine(o, CacheDateiName);
+                    if (Directory.Exists(o) && File.Exists(cache))
+                    {
+                        var index = new ImageIndex(_cnn!);
+                        index.Load(cache, nurAusDiesemOrdner: true);
+                        treffer.AddRange(index.QueryByVector(vec, topN, minSim)
+                            .Select(r => (r.Path, r.Similarity)));
+                    }
+
+                    fortschritt?.Report((++fertig, ordner.Count));
+                }
+
+                return treffer
+                    .OrderByDescending(t => t.Score)
+                    .Take(topN)
                     .ToList();
-            }).ConfigureAwait(false);
+            }, abbruch).ConfigureAwait(false);
         }
 
         public async Task<IReadOnlyList<string>> SucheNachFilterAsync(string ordner, string kategorie, string wert)
@@ -226,6 +262,93 @@ namespace TestImage.Bildersuche
                     .ToArray();
             }).ConfigureAwait(false);
         }
+
+        /// <summary>
+        /// Alle Bilder der Ordner, bei denen die Einzelanalyse den Begriff als Chip
+        /// zeigen würde: unter den ersten <see cref="ErkennungAnzahl"/> Begriffen und
+        /// mindestens <paramref name="schwelle"/>. Gerechnet wird mit den Embeddings des
+        /// Index, nicht mit seinen gespeicherten Begriffen — die enthalten nur die ersten
+        /// acht je Bild, und ein Chip auf Platz neun fände sein eigenes Bild nicht.
+        /// Sortiert nach Score, das deutlichste Bild zuerst — über alle Ordner zusammen,
+        /// denn der Score wird je Bild gegen das Vokabular bestimmt und hängt nicht vom
+        /// Ordner ab.
+        ///
+        /// Zu <paramref name="bildPfad"/> (dem Bild des Chips) steht im Ergebnis, ob und
+        /// wie der Index es kennt — fehlt es in den Treffern, sagt das den Grund.
+        /// </summary>
+        /// <param name="ordner">Zu durchsuchende Ordner. Fehlende und solche ohne Index werden übersprungen.</param>
+        /// <param name="fortschritt">Meldet (fertige Ordner, Gesamtzahl).</param>
+        public async Task<BegriffSuchErgebnis> SucheNachErkanntemBegriffAsync(
+            IReadOnlyList<string> ordner, string konzeptEnglisch, float schwelle, string? bildPfad,
+            IProgress<(int Fertig, int Gesamt)>? fortschritt = null,
+            CancellationToken abbruch = default)
+        {
+            var leer = new BegriffSuchErgebnis(Array.Empty<string>(), 0, null);
+            if (!await StelleSicherGeladenAsync().ConfigureAwait(false)) return leer;
+            if (ordner is null || ordner.Count == 0)
+                return leer;
+
+            float untergrenze = Math.Max(schwelle, ErkennungMindestScore);
+
+            // Eigener Faden statt Thread-Pool: Läuft nebenher ein Indexieren, belegt
+            // dessen Parallel.ForEach alle Pool-Fäden, und ein Task.Run wartete, bis der
+            // Pool einen weiteren nachschiebt — derselbe Grund wie bei der Haltung.
+            return await Task.Factory.StartNew(() =>
+            {
+                var treffer = new List<(string Path, float Score)>();
+                int indexBilder = 0;
+                (float Score, int Rang)? bildImIndex = null;
+                int fertig = 0;
+
+                foreach (string o in ordner)
+                {
+                    abbruch.ThrowIfCancellationRequested();
+
+                    string cache = Path.Combine(o, CacheDateiName);
+                    if (Directory.Exists(o) && File.Exists(cache))
+                    {
+                        var index = new ImageIndex(_cnn!);
+                        index.Load(cache, nurAusDiesemOrdner: true);
+                        indexBilder += index.Count;
+
+                        foreach (var e in index.Entries)
+                        {
+                            // Auch innerhalb eines Ordners: Ein neuer Rechtsklick bricht
+                            // diesen Lauf ab, und ein grosser Ordner soll ihn nicht aufhalten.
+                            abbruch.ThrowIfCancellationRequested();
+
+                            if (_tagger!.ScoreFallsGenannt(e.Descriptor, konzeptEnglisch, ErkennungAnzahl, untergrenze) is float s)
+                                treffer.Add((e.Path, s));
+                        }
+
+                        if (bildImIndex is null && !string.IsNullOrEmpty(bildPfad))
+                        {
+                            var eigenes = index.Entries.FirstOrDefault(e => string.Equals(e.Path, bildPfad, StringComparison.OrdinalIgnoreCase));
+                            if (eigenes is not null)
+                                bildImIndex = _tagger!.Bewerte(eigenes.Descriptor, konzeptEnglisch) ?? (0f, 0);
+                        }
+                    }
+
+                    fortschritt?.Report((++fertig, ordner.Count));
+                }
+
+                var pfade = treffer
+                    .OrderByDescending(t => t.Score)
+                    .Select(t => t.Path)
+                    .ToArray();
+
+                return new BegriffSuchErgebnis(pfade, indexBilder, bildImIndex);
+            }, abbruch, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Ergebnis von <see cref="SucheNachErkanntemBegriffAsync"/>.
+        /// </summary>
+        /// <param name="Pfade">Die Treffer, deutlichstes Bild zuerst.</param>
+        /// <param name="IndexBilder">Bilder in den Indexen aller durchsuchten Ordner; 0 = kein Index.</param>
+        /// <param name="BildImIndex">Score und Platz des Chip-Bildes laut Index; <c>null</c>, wenn der Index es nicht kennt.</param>
+        public sealed record BegriffSuchErgebnis(
+            IReadOnlyList<string> Pfade, int IndexBilder, (float Score, int Rang)? BildImIndex);
 
         /// <summary>
         /// Anker-Schwelle der erweiterten Seriensuche: ein Kettenglied muss zusätzlich
@@ -450,10 +573,18 @@ namespace TestImage.Bildersuche
         /// </summary>
         /// <param name="ordner">Zu durchsuchende Ordner. Fehlende werden übersprungen.</param>
         /// <param name="fortschritt">Meldet (fertige Ordner, Gesamtzahl).</param>
+        /// <param name="ohneFarbe">
+        /// True = „Ähnliche Form": Vor dem Vergleich werden aus beiden Vektoren die
+        /// Farbrichtungen herausgerechnet — aus dem Text (<see cref="HoleFarbRaum"/>) und
+        /// aus den durchsuchten Bildern selbst (<see cref="ErweitereUmBildFarben"/>). Damit zählt
+        /// eine rothaarige Figur in Blau genauso wie eine blonde in Grün, solange Motiv
+        /// und Aufbau passen. Die Skala bleibt die des rohen Kosinus, der Schema-Regler
+        /// gilt also unverändert.
+        /// </param>
         public async Task<IReadOnlyList<(string Path, float Score)>> SucheNachSerieInOrdnernAsync(
             IReadOnlyList<string> ordner, string bildPfad, int topN = 200, float minSim = 0.5f,
             IProgress<(int Fertig, int Gesamt)>? fortschritt = null,
-            CancellationToken abbruch = default)
+            CancellationToken abbruch = default, bool ohneFarbe = false)
         {
             if (!await StelleSicherGeladenAsync().ConfigureAwait(false))
                 return Array.Empty<(string, float)>();
@@ -490,27 +621,82 @@ namespace TestImage.Bildersuche
                 var treffer = new List<(string Path, float Score)>();
                 int fertig = 0;
 
-                foreach (string o in ordner)
+                if (ohneFarbe)
                 {
-                    abbruch.ThrowIfCancellationRequested();
+                    // Ohne Textmodell gibt es keinen Farbraum — dann lieber gar nicht
+                    // suchen als still mit Farbe, sonst hiesse der Knopf anders, als er
+                    // rechnet.
+                    float[][]? textRaum = HoleFarbRaum();
+                    if (textRaum is null)
+                        return Array.Empty<(string, float)>();
 
-                    string cache = Path.Combine(o, CacheDateiName);
-                    if (Directory.Exists(o) && File.Exists(cache))
+                    // Erst alles laden, dann vergleichen: Die Farbrichtungen der Bilder
+                    // (ErweitereUmBildFarben) brauchen sämtliche Vektoren der Suche.
+                    var alle = new List<IndexEntry>();
+                    foreach (string o in ordner)
                     {
-                        var index = new ImageIndex(_cnn!);
-                        index.Load(cache, nurAusDiesemOrdner: true);
+                        abbruch.ThrowIfCancellationRequested();
 
-                        foreach (var k in index.Entries)
+                        string cache = Path.Combine(o, CacheDateiName);
+                        if (Directory.Exists(o) && File.Exists(cache))
                         {
-                            if (k.Descriptor.Length == 0) continue;
+                            var index = new ImageIndex(_cnn!);
+                            index.Load(cache, nurAusDiesemOrdner: true);
+                            alle.AddRange(index.Entries.Where(e => e.Descriptor.Length > 0));
+                        }
 
-                            float sim = _cnn!.Similarity(frage.Descriptor, k.Descriptor);
-                            if (sim >= minSim)
-                                treffer.Add((k.Path, sim));
+                        fortschritt?.Report((++fertig, ordner.Count));
+                    }
+
+                    float[][] farbRaum = ErweitereUmBildFarben(
+                        textRaum, alle.Select(e => e.Descriptor).ToList(), abbruch);
+
+                    float[] frageVektor = OhneFarbe(frage.Descriptor, farbRaum);
+                    var (personJa, personNein) = HolePersonenTexte();
+                    var personenwerte = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+
+                    for (int i = 0; i < alle.Count; i++)
+                    {
+                        if ((i & 255) == 0)
+                            abbruch.ThrowIfCancellationRequested();
+
+                        var k = alle[i];
+                        float sim = _cnn!.Similarity(frageVektor, OhneFarbe(k.Descriptor, farbRaum));
+                        if (sim >= minSim)
+                        {
+                            treffer.Add((k.Path, sim));
+
+                            // Am rohen Vektor, nicht am farblosen — CLIPs Urteil über das ganze Bild.
+                            personenwerte[k.Path] = Skalar(k.Descriptor, personJa) - Skalar(k.Descriptor, personNein);
                         }
                     }
 
-                    fortschritt?.Report((++fertig, ordner.Count));
+                    LetzteClipPersonenwerte = personenwerte;
+                }
+                else
+                {
+                    foreach (string o in ordner)
+                    {
+                        abbruch.ThrowIfCancellationRequested();
+
+                        string cache = Path.Combine(o, CacheDateiName);
+                        if (Directory.Exists(o) && File.Exists(cache))
+                        {
+                            var index = new ImageIndex(_cnn!);
+                            index.Load(cache, nurAusDiesemOrdner: true);
+
+                            foreach (var k in index.Entries)
+                            {
+                                if (k.Descriptor.Length == 0) continue;
+
+                                float sim = _cnn!.Similarity(frage.Descriptor, k.Descriptor);
+                                if (sim >= minSim)
+                                    treffer.Add((k.Path, sim));
+                            }
+                        }
+
+                        fortschritt?.Report((++fertig, ordner.Count));
+                    }
                 }
 
                 // Derselbe Pfad kann in zwei Indexen stehen – etwa wenn ein Ordner und
@@ -530,6 +716,360 @@ namespace TestImage.Bildersuche
 
                 return ergebnis;
             }, abbruch).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Farbwörter für den Farbraum. Blond steht dabei, weil es bei Haaren die
+        /// häufigste Farbe ist, die sonst keines der Grundwörter trifft.
+        /// </summary>
+        private static readonly string[] FarbWoerter =
+        {
+            "red", "orange", "yellow", "green", "blue", "purple", "pink",
+            "brown", "black", "white", "gray", "blonde",
+        };
+
+        /// <summary>
+        /// Drei Stellen, an denen Farbe ein Bild bestimmt: das Bild als Ganzes, die Haare
+        /// und die Kleidung. Bei gezeichneten Figuren sind Haar- und Kleidungsfarbe genau
+        /// das, woran „dieselbe Figur" hängt — die sollen bei „Ähnliche Form" nicht zählen.
+        /// </summary>
+        private static readonly string[] FarbVorlagen =
+        {
+            "a {0} picture",
+            "a person with {0} hair",
+            "a person wearing {0} clothes",
+        };
+
+        private float[][]? _farbRaum;
+        private readonly object _farbRaumSperre = new();
+
+        /// <summary>
+        /// Die Richtungen im CLIP-Raum, in denen sich nur die Farbe ändert —
+        /// orthonormiert, einmal berechnet und danach behalten.
+        ///
+        /// Je Vorlage werden die Textvektoren aller Farbwörter gebildet und ihr
+        /// Mittel abgezogen. Was übrig bleibt, ist der Unterschied zwischen den Farben;
+        /// der gemeinsame Teil („eine Person mit … Haaren") hebt sich auf. Diese
+        /// Unterschiede, über alle Vorlagen nach Gram-Schmidt orthonormiert, spannen
+        /// den Farbraum auf — höchstens 33 der 512 Richtungen.
+        ///
+        /// Die Richtungen stammen aus dem Textteil von CLIP, verglichen werden
+        /// Bildvektoren. Beide liegen im selben Raum, aber nicht deckungsgleich; der
+        /// Farbanteil der Bilder wird damit verringert, nicht restlos getilgt.
+        ///
+        /// Null, wenn das Textmodell fehlt.
+        /// </summary>
+        private float[][]? HoleFarbRaum()
+        {
+            lock (_farbRaumSperre)
+            {
+                if (_farbRaum is not null)
+                    return _farbRaum;
+
+                if (_text is null)
+                    return null;
+
+                var basis = new List<float[]>();
+
+                foreach (string vorlage in FarbVorlagen)
+                {
+                    foreach (var zentriert in HoleZentrierteFarbTexte(vorlage))
+                    {
+                        int dim = zentriert.Length;
+                        var richtung = new double[dim];
+                        for (int d = 0; d < dim; d++) richtung[d] = zentriert[d];
+
+                        // Gram-Schmidt: schon erfasste Richtungen abziehen. Was danach
+                        // kaum noch Länge hat, war von den bisherigen abhängig (je
+                        // Vorlage ist die letzte Farbe durch das Mittel festgelegt).
+                        foreach (var u in basis)
+                        {
+                            double s = 0;
+                            for (int d = 0; d < dim; d++) s += richtung[d] * u[d];
+                            for (int d = 0; d < dim; d++) richtung[d] -= s * u[d];
+                        }
+
+                        double norm = 0;
+                        for (int d = 0; d < dim; d++) norm += richtung[d] * richtung[d];
+                        norm = Math.Sqrt(norm);
+                        if (norm < 1e-3)
+                            continue;
+
+                        var einheit = new float[dim];
+                        for (int d = 0; d < dim; d++) einheit[d] = (float)(richtung[d] / norm);
+                        basis.Add(einheit);
+                    }
+                }
+
+                _farbRaum = basis.ToArray();
+                return _farbRaum;
+            }
+        }
+
+        private readonly Dictionary<string, float[][]> _farbTexte = new();
+
+        /// <summary>
+        /// Unter diesem Wert sieht CLIP keine Person: Ähnlichkeit zu „a picture of a person"
+        /// minus die zu „a picture with no people". Allein trennt das nicht — erst zusammen
+        /// mit <see cref="PersonenService.KeinePersonUnter"/>.
+        /// </summary>
+        public const float ClipKeinePersonUnter = 0.015f;
+
+        /// <summary>
+        /// CLIPs Personenwert je Treffer der letzten „Ähnliche Form"-Suche, Schlüssel ist der
+        /// Pfad aus dem Index. Für den Personenfilter, der sonst die Vektoren neu laden müsste.
+        /// </summary>
+        public IReadOnlyDictionary<string, float> LetzteClipPersonenwerte { get; private set; }
+            = new Dictionary<string, float>();
+
+        private float[]? _personJa, _personNein;
+
+        /// <summary>Die beiden Textvektoren für den Personenwert, einmal berechnet.</summary>
+        private (float[] Ja, float[] Nein) HolePersonenTexte()
+        {
+            lock (_farbRaumSperre)
+            {
+                _personJa ??= _text!.Embed("a picture of a person");
+                _personNein ??= _text!.Embed("a picture with no people");
+                return (_personJa, _personNein);
+            }
+        }
+
+        private static float Skalar(float[] a, float[] b)
+        {
+            if (a.Length != b.Length)
+                return 0f;
+
+            float s = 0;
+            for (int d = 0; d < a.Length; d++) s += a[d] * b[d];
+            return s;
+        }
+
+        /// <summary>
+        /// Die Textvektoren einer Vorlage für alle <see cref="FarbWoerter"/>, um ihr
+        /// gemeinsames Mittel verschoben. Übrig bleibt je Farbe nur, was sie von den
+        /// anderen Farben unterscheidet. Einmal je Vorlage berechnet. Nur unter
+        /// <see cref="_farbRaumSperre"/> zu rufen, mit geladenem Textmodell.
+        /// </summary>
+        private float[][] HoleZentrierteFarbTexte(string vorlage)
+        {
+            if (_farbTexte.TryGetValue(vorlage, out var fertig))
+                return fertig;
+
+            var vektoren = FarbWoerter
+                .Select(f => _text!.Embed(string.Format(vorlage, f)))
+                .ToList();
+
+            int dim = vektoren[0].Length;
+            var mittel = new double[dim];
+            foreach (var v in vektoren)
+                for (int d = 0; d < dim; d++) mittel[d] += v[d];
+            for (int d = 0; d < dim; d++) mittel[d] /= vektoren.Count;
+
+            var zentriert = vektoren
+                .Select(v =>
+                {
+                    var z = new float[dim];
+                    for (int d = 0; d < dim; d++) z[d] = (float)(v[d] - mittel[d]);
+                    return z;
+                })
+                .ToArray();
+
+            _farbTexte[vorlage] = zentriert;
+            return zentriert;
+        }
+
+        /// <summary>
+        /// Vorlagen für die Farbrichtungen aus den Bildern. „a {0} picture" fehlt mit
+        /// Absicht: Die grünsten Bilder sind meist Wald und Wiese, die blauesten Himmel
+        /// und Meer — deren Richtung trüge das Motiv mit, und „ohne Farbe" nähme dann
+        /// Landschaft heraus. Bei Haar und Kleidung sind die Vergleichsbilder dagegen
+        /// durchweg Figuren; was sie unterscheidet, ist die Farbe.
+        /// </summary>
+        private static readonly string[] BildFarbVorlagen =
+        {
+            "a person with {0} hair",
+            "a person wearing {0} clothes",
+        };
+
+        /// <summary>
+        /// Unterhalb dieser Bildzahl bleibt es beim Farbraum aus dem Text: Bei
+        /// <see cref="BildFarbAnteil"/> fielen sonst auf jede Farbe nur eine Handvoll
+        /// Bilder, und deren Mittel wäre eher ein Zufallsbild als eine Farbe.
+        /// </summary>
+        private const int BildFarbenMindestzahl = 60;
+
+        /// <summary>Welcher Anteil der Bilder je Farbe gemittelt wird (5 %, mindestens 5, höchstens 200).</summary>
+        private const double BildFarbAnteil = 0.05;
+
+        /// <summary>
+        /// Höchstens so viele Farbrichtungen aus den Bildern. Jede weitere drückt gleiche
+        /// Haar- und Kleiderfarbe, nimmt aber auch Motiv mit (weniger Treffer mit Person) —
+        /// Farbe und Motiv lassen sich in CLIP nicht sauber trennen, 8 ist der Mittelweg.
+        /// </summary>
+        private const int BildFarbHöchstzahl = 8;
+
+        /// <summary>
+        /// Ergänzt den Farbraum aus dem Text um Farbrichtungen, die aus den Bildern
+        /// der Suche selbst stammen.
+        ///
+        /// <b>Warum:</b> Die Textrichtungen liegen im selben CLIP-Raum wie die
+        /// Bildvektoren, aber versetzt. Mit ihnen allein bliebe der Unterschied zu
+        /// „Schema-ähnlich" bei Bildern gering. Richtungen aus den Bildern treffen das,
+        /// worin sich die Bilder tatsächlich farblich unterscheiden.
+        ///
+        /// <b>Wie, je Vorlage:</b>
+        /// 1. Jede Farbe wertet jedes Bild mit ihrem zentrierten Textvektor: Wie viel
+        ///    mehr spricht das Bild für „rote Haare" als für Haare im Durchschnitt?
+        /// 2. Die am höchsten gewerteten Bilder je Farbe werden gemittelt.
+        /// 3. Jedes Farbmittel minus das Mittel aller Farbmittel ist eine Farbrichtung
+        ///    im Bildraum — der Vergleich läuft also Figur gegen Figur, nicht Figur
+        ///    gegen Landschaft.
+        /// 4. Aus den Richtungen beider Vorlagen werden gierig die kräftigsten gewählt,
+        ///    höchstens <see cref="BildFarbHöchstzahl"/>: jeweils die, die nach Abzug
+        ///    alles schon Erfassten am längsten bleibt.
+        ///
+        /// Gilt nur für diese eine Suche, weil es von den durchsuchten Ordnern abhängt.
+        /// Am Index ändert sich nichts.
+        /// </summary>
+        private float[][] ErweitereUmBildFarben(
+            float[][] textRaum, IReadOnlyList<float[]> bilder, CancellationToken abbruch)
+        {
+            if (bilder.Count < BildFarbenMindestzahl)
+                return textRaum;
+
+            int dim = textRaum.Length > 0 ? textRaum[0].Length : bilder[0].Length;
+            int k = Math.Clamp((int)(bilder.Count * BildFarbAnteil), 5, 200);
+
+            var kandidaten = new List<double[]>();
+            var wertung = new float[bilder.Count];
+            var reihenfolge = new int[bilder.Count];
+
+            foreach (string vorlage in BildFarbVorlagen)
+            {
+                float[][] farbTexte;
+                lock (_farbRaumSperre)
+                {
+                    farbTexte = HoleZentrierteFarbTexte(vorlage);
+                }
+
+                // Schritt 1 und 2: je Farbe das Mittel ihrer deutlichsten Bilder.
+                var farbMittel = new List<double[]>(farbTexte.Length);
+                foreach (var farbe in farbTexte)
+                {
+                    abbruch.ThrowIfCancellationRequested();
+
+                    for (int i = 0; i < bilder.Count; i++)
+                    {
+                        var b = bilder[i];
+                        float s = 0;
+                        if (b.Length == dim)
+                            for (int d = 0; d < dim; d++) s += b[d] * farbe[d];
+                        wertung[i] = s;
+                        reihenfolge[i] = i;
+                    }
+
+                    Array.Sort(wertung, reihenfolge);   // aufsteigend → die besten stehen hinten
+
+                    var mittel = new double[dim];
+                    int gezaehlt = 0;
+                    for (int j = bilder.Count - 1; j >= 0 && gezaehlt < k; j--)
+                    {
+                        var b = bilder[reihenfolge[j]];
+                        if (b.Length != dim) continue;
+                        for (int d = 0; d < dim; d++) mittel[d] += b[d];
+                        gezaehlt++;
+                    }
+
+                    if (gezaehlt == 0) continue;
+                    for (int d = 0; d < dim; d++) mittel[d] /= gezaehlt;
+                    farbMittel.Add(mittel);
+                }
+
+                if (farbMittel.Count < 2) continue;
+
+                // Schritt 3: gegen das Mittel aller Farben dieser Vorlage.
+                var gesamt = new double[dim];
+                foreach (var m in farbMittel)
+                    for (int d = 0; d < dim; d++) gesamt[d] += m[d];
+                for (int d = 0; d < dim; d++) gesamt[d] /= farbMittel.Count;
+
+                foreach (var m in farbMittel)
+                {
+                    var richtung = new double[dim];
+                    for (int d = 0; d < dim; d++) richtung[d] = m[d] - gesamt[d];
+                    kandidaten.Add(richtung);
+                }
+            }
+
+            // Schritt 4: gierig die kräftigsten Richtungen nehmen — jeweils die, die nach
+            // Abzug alles schon Erfassten (Text und bereits gewählte) am längsten bleibt.
+            // Haar und Kleidung konkurrieren dabei, keine Vorlage hat Vorrang.
+            var basis = new List<float[]>(textRaum);
+            for (int runde = 0; runde < BildFarbHöchstzahl; runde++)
+            {
+                abbruch.ThrowIfCancellationRequested();
+
+                double[]? beste = null;
+                double besteLaenge = 0;
+
+                foreach (var kandidat in kandidaten)
+                {
+                    var rest = (double[])kandidat.Clone();
+                    foreach (var u in basis)
+                    {
+                        double s = 0;
+                        for (int d = 0; d < dim; d++) s += rest[d] * u[d];
+                        for (int d = 0; d < dim; d++) rest[d] -= s * u[d];
+                    }
+
+                    double laenge = Math.Sqrt(rest.Sum(x => x * x));
+                    if (laenge > besteLaenge)
+                    {
+                        besteLaenge = laenge;
+                        beste = rest;
+                    }
+                }
+
+                if (beste is null || besteLaenge < 1e-9)
+                    break;
+
+                var einheit = new float[dim];
+                for (int d = 0; d < dim; d++) einheit[d] = (float)(beste[d] / besteLaenge);
+                basis.Add(einheit);
+            }
+
+            System.Diagnostics.Debug.WriteLine($"[Form] Farbraum: {textRaum.Length} aus Text + {basis.Count - textRaum.Length} aus {bilder.Count} Bildern (je Farbe {k})");
+            return basis.ToArray();
+        }
+
+        /// <summary>
+        /// Rechnet den Farbraum aus einem Bildvektor heraus und normiert neu. Liefert
+        /// eine neue Kopie — der Vektor im Index darf nicht verändert werden.
+        /// </summary>
+        private static float[] OhneFarbe(float[] roh, float[][] farbRaum)
+        {
+            int dim = roh.Length;
+            var v = new double[dim];
+            for (int d = 0; d < dim; d++) v[d] = roh[d];
+
+            foreach (var u in farbRaum)
+            {
+                if (u.Length != dim) continue;
+                double s = 0;
+                for (int d = 0; d < dim; d++) s += v[d] * u[d];
+                for (int d = 0; d < dim; d++) v[d] -= s * u[d];
+            }
+
+            double norm = 0;
+            for (int d = 0; d < dim; d++) norm += v[d] * v[d];
+            norm = Math.Sqrt(norm);
+
+            var ergebnis = new float[dim];
+            if (norm > 1e-9)
+                for (int d = 0; d < dim; d++) ergebnis[d] = (float)(v[d] / norm);
+
+            return ergebnis;
         }
 
         /// <summary>
@@ -776,7 +1316,7 @@ namespace TestImage.Bildersuche
         };
 
         /// <summary>Sucht eine Modelldatei in „models" bzw. „BildKonturBerechnen/models" aufwärts.</summary>
-        private static string? FindeModell(string dateiName)
+        internal static string? FindeModell(string dateiName)
         {
             string? env = Environment.GetEnvironmentVariable("CLIP_ONNX");
             if (!string.IsNullOrEmpty(env) && File.Exists(env) &&

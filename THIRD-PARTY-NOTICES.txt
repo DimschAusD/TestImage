@@ -48,6 +48,22 @@ die von ihnen selbst eingebundenen Fremdteile liegen im Paket unter lizenzen\.
    WinRT.Runtime.dll stammt aus C#/WinRT (https://github.com/microsoft/CsWinRT,
    MIT).
 
+7. YOLOX-S — Modellgewichte models\yolox_s.onnx (freiwillig, für den
+   Personenfilter von „Ähnliche Form")
+   https://github.com/Megvii-BaseDetection/YOLOX (Release 0.1.1rc0)
+   Copyright (c) 2021-2022 Megvii Inc.
+   Lizenz: Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+   Nicht im Verteilpaket enthalten; wer die Datei verwendet, lädt sie selbst
+   von der genannten Quelle (siehe models\LIESMICH.md).
+
+8. RTMPose-m und RTMPose-l (body7) — Modellgewichte models\rtmpose-m_body7.onnx
+   und models\rtmpose-l_body7.onnx (beide freiwillig, für „Ähnliche Form")
+   https://github.com/open-mmlab/mmpose (Projekt RTMPose)
+   Copyright (c) OpenMMLab
+   Lizenz: Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+   Nicht im Verteilpaket enthalten; wer die Datei verwendet, lädt sie selbst
+   von der genannten Quelle (siehe models\LIESMICH.md).
+
 
 ------------------------------------------------------------------------------
 MIT-Lizenz (gilt für 1–5 sowie für C#/WinRT, jeweils mit dem oben genannten

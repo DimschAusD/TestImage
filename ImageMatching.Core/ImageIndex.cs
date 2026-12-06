@@ -59,8 +59,84 @@ public sealed class ImageIndex
     /// <summary>Cache-Format-Version. Erhöhen, wenn sich das Format/die Pipeline ändert – alte Caches werden dann verworfen.</summary>
     private const int CacheVersion = 2;
 
+    /// <summary>
+    /// Was indexiert wird. Muss jede Endung enthalten, die die Anwendung als Bild lädt:
+    /// Eine fehlende Endung fällt nicht auf, das Bild bleibt nur für jede Indexsuche unsichtbar.
+    /// </summary>
     private static readonly string[] Extensions =
-        { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff" };
+        { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp" };
+
+    /// <summary>
+    /// True, wenn <see cref="IndexFolder"/> diese Datei aufnimmt. Für Aufrufer, die vorab
+    /// wissen müssen, ob ein Ordner etwas zu indexieren hat — über dieselbe Liste, sonst
+    /// meldete ein Abgleich Bilder als fehlend, die der Index nie aufnimmt, oder übersähe
+    /// welche, die er aufnimmt.
+    /// </summary>
+    public static bool IstIndexBild(ReadOnlySpan<char> dateiName)
+    {
+        ReadOnlySpan<char> endung = Path.GetExtension(dateiName);
+        foreach (string e in Extensions)
+        {
+            if (endung.Equals(e, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Wie viel ein <see cref="IndexFolder"/>-Lauf (nicht rekursiv) am Cache ändern würde:
+    /// Bilder ohne Eintrag, Bilder mit anderer Grösse oder Änderungszeit, und Einträge
+    /// dieses Ordners, deren Bild nicht mehr da ist. 0 heisst: Der Index ist vollständig.
+    ///
+    /// Gelesen werden nur Pfad, Grösse und Zeit — die Merkmalsvektoren überspringt der
+    /// Leser, ohne sie anzulegen. Fehlt der Cache, ist er unlesbar oder in alter Fassung,
+    /// zählt jedes Bild, denn dann baut <see cref="Load"/> ihn ohnehin neu auf.
+    /// </summary>
+    /// <param name="bilder">Die Bilder direkt im Ordner des Caches mit Grösse und Änderungszeit (UTC-Ticks).</param>
+    public static int ZaehleAbweichungen(string cachePfad, IReadOnlyList<(string Pfad, long Groesse, long Ticks)> bilder)
+    {
+        CacheKopf? cache;
+        string? ordner;
+        try
+        {
+            ordner = Path.GetDirectoryName(Path.GetFullPath(cachePfad));
+            using FileStream fs = File.OpenRead(cachePfad);
+            cache = JsonSerializer.Deserialize<CacheKopf>(fs);
+        }
+        catch
+        {
+            return Math.Max(1, bilder.Count);
+        }
+
+        if (cache is null || cache.Version != CacheVersion)
+            return Math.Max(1, bilder.Count);
+
+        // Nur Einträge genau dieses Ordners: Fremde aus einer mitkopierten Cache-Datei
+        // verwirft Load ohnehin, und Unterordner indexiert ein Lauf hier nicht.
+        var eintraege = new Dictionary<string, EintragKopf>(StringComparer.OrdinalIgnoreCase);
+        foreach (EintragKopf e in cache.Entries)
+        {
+            if (string.Equals(Path.GetDirectoryName(e.Path), ordner, StringComparison.OrdinalIgnoreCase))
+                eintraege[e.Path] = e;
+        }
+
+        int abweichend = 0;
+        foreach (var b in bilder)
+        {
+            if (eintraege.Remove(b.Pfad, out EintragKopf? e)
+                && e.FileSize == b.Groesse
+                && e.LastWriteTicks == b.Ticks)
+            {
+                continue;
+            }
+
+            abweichend++;
+        }
+
+        // Was übrig ist, hat kein Bild mehr: gelöscht, verschoben oder umbenannt.
+        return abweichend + eintraege.Count;
+    }
 
     /// <param name="descriptor">Das Fingerabdruck-Verfahren (Kontur oder CLIP).</param>
     /// <param name="tagger">Optional: vergibt beim Indexieren Schlagworte (nur mit CLIP sinnvoll).</param>
@@ -464,5 +540,19 @@ public sealed class ImageIndex
     {
         public int Version { get; set; }
         public List<IndexEntry> Entries { get; set; } = new();
+    }
+
+    /// <summary>Dieselbe Datei wie <see cref="CacheFile"/>, nur das für den Abgleich Nötige.</summary>
+    private sealed class CacheKopf
+    {
+        public int Version { get; set; }
+        public List<EintragKopf> Entries { get; set; } = new();
+    }
+
+    private sealed class EintragKopf
+    {
+        public string Path { get; set; } = "";
+        public long FileSize { get; set; }
+        public long LastWriteTicks { get; set; }
     }
 }
