@@ -1,6 +1,9 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
 
 namespace TestImage.Bildersuche
 {
@@ -21,6 +24,9 @@ namespace TestImage.Bildersuche
     /// jedem Element sagt Windows in PreDeleteItem, ob es in den Papierkorb wandert
     /// (TSF_DELETE_RECYCLE_IF_POSSIBLE). Fehlt das Zeichen und ist endgültiges Löschen
     /// nicht erlaubt, bricht der Beobachter ab — ohne Dialog, das Element bleibt liegen.
+    ///
+    /// Pfade über 260 Zeichen kann die Shell nur über die 8.3-Kurznamen in den Papierkorb
+    /// legen. Viele Laufwerke führen keine; für sie gibt es <see cref="ÜberKurzenPfad"/>.
     /// </summary>
     internal static class Papierkorb
     {
@@ -39,6 +45,180 @@ namespace TestImage.Bildersuche
         {
             string voll = Path.GetFullPath(pfad);
 
+            if (voll.Length < ShellGrenze)
+            {
+                WegräumenMitShell(voll, endgültigErlaubt);
+                return;
+            }
+
+            // Ohne Papierkorb bringt die Shell bei langen Pfaden nichts ein ausser ihren
+            // eigenen Fehlerdialogen.
+            if (endgültigErlaubt)
+            {
+                EndgültigLöschen(voll);
+                return;
+            }
+
+            try
+            {
+                WegräumenMitShell(voll, endgültigErlaubt: false);
+            }
+            catch (Exception ex) when (
+                ex is PapierkorbVerweigertException or COMException or ArgumentException
+                    or FileNotFoundException or DirectoryNotFoundException or PathTooLongException
+                && (File.Exists(voll) || Directory.Exists(voll)))
+            {
+                ÜberKurzenPfad(voll);
+            }
+        }
+
+        /// <summary>Ab dieser Länge (MAX_PATH) braucht die Shell Kurznamen.</summary>
+        private const int ShellGrenze = 260;
+
+        /// <summary>
+        /// Legt ein Element in den Papierkorb, dessen Pfad der Shell zu lang ist: Es wird
+        /// in den nächsten Ordner darüber umbenannt, dessen Pfad kurz genug ist, von dort
+        /// weggeräumt, und der Papierkorb bekommt den echten Herkunftspfad eingetragen.
+        /// „Wiederherstellen" führt dadurch an den alten Ort.
+        ///
+        /// Ob es in den Papierkorb passt, entscheidet weiterhin Windows. Sagt es nein,
+        /// wird zurückbenannt und die Verweigerung gemeldet.
+        /// </summary>
+        private static void ÜberKurzenPfad(string voll)
+        {
+            string endung = File.Exists(voll) ? Path.GetExtension(voll) : string.Empty;
+            if (endung.Length > 20)
+                endung = string.Empty;
+
+            string name = $"~Papierkorb_{Guid.NewGuid():N}{endung}";
+
+            string? ordner = Path.GetDirectoryName(voll);
+            while (ordner is not null && ordner.Length + 1 + name.Length >= ShellGrenze)
+                ordner = Path.GetDirectoryName(ordner);
+
+            if (ordner is null)
+                throw new PapierkorbVerweigertException(voll);
+
+            string kurz = Path.Combine(ordner, name);
+            Umbenennen(voll, kurz);
+
+            string? imPapierkorb;
+            try
+            {
+                imPapierkorb = WegräumenMitShell(kurz, endgültigErlaubt: false);
+            }
+            catch (Exception ex)
+            {
+                if (File.Exists(kurz) || Directory.Exists(kurz))
+                    Zurückbenennen(kurz, voll);
+
+                if (ex is PapierkorbVerweigertException)
+                    throw new PapierkorbVerweigertException(voll);
+
+                throw;
+            }
+
+            TrageHerkunftEin(imPapierkorb, voll);
+        }
+
+        /// <summary>
+        /// Benennt um, ohne je zu kopieren: File.Move wiche über eine Laufwerksgrenze
+        /// (eingehängter Datenträger im Pfad) still auf Kopieren und Löschen aus.
+        /// </summary>
+        private static void Umbenennen(string von, string nach)
+        {
+            if (!MoveFileExW(MitPräfix(von), MitPräfix(nach), 0))
+                Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+        }
+
+        /// <summary>Mehrere Anläufe, weil ein Virenscanner die Datei kurz halten kann.</summary>
+        private static void Zurückbenennen(string kurz, string voll)
+        {
+            for (int versuch = 1; ; versuch++)
+            {
+                try
+                {
+                    Umbenennen(kurz, voll);
+                    return;
+                }
+                catch (Exception) when (versuch < 10)
+                {
+                    Thread.Sleep(200);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Schreibt den Herkunftspfad in die Begleitdatei des Papierkorbs. Zu jedem
+        /// Element <c>$Rxxxxxx</c> liegt dort eine <c>$Ixxxxxx</c>: Version (2), Grösse,
+        /// Löschzeit (je 8 Byte), Zeichenzahl (4 Byte), Pfad in UTF-16 mit Schlussnull.
+        /// Lange Pfade stehen darin mit <c>\\?\</c>, wie Windows es selbst tut.
+        ///
+        /// Misslingt das, liegt das Element trotzdem sicher im Papierkorb, nur unter dem
+        /// Zwischennamen. Deshalb keine Ausnahme.
+        /// </summary>
+        private static void TrageHerkunftEin(string? imPapierkorb, string herkunft)
+        {
+            try
+            {
+                string name = Path.GetFileName(imPapierkorb) ?? string.Empty;
+                if (!name.StartsWith("$R", StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                string begleiter = Path.Combine(Path.GetDirectoryName(imPapierkorb)!, "$I" + name.Substring(2));
+
+                // Öffnen statt neu anlegen: Anlegen scheitert an versteckten Dateien.
+                using var strom = new FileStream(begleiter, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+                using var leser = new BinaryReader(strom);
+                if (leser.ReadInt64() != 2)
+                    return;
+
+                string pfad = MitPräfix(herkunft) + "\0";
+                strom.Position = 24;
+                strom.Write(BitConverter.GetBytes(pfad.Length));
+                strom.Write(Encoding.Unicode.GetBytes(pfad));
+                strom.SetLength(strom.Position);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"[Papierkorb] Herkunft nicht eingetragen: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Löscht am Papierkorb vorbei. Ordner von unten nach oben und nie rekursiv:
+        /// Taucht darin doch noch eine Datei auf, scheitert es, statt sie mitzunehmen.
+        /// </summary>
+        private static void EndgültigLöschen(string voll)
+        {
+            if (!Directory.Exists(voll))
+            {
+                var attribute = File.GetAttributes(voll);
+                if ((attribute & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(voll, attribute & ~FileAttributes.ReadOnly);
+
+                File.Delete(voll);
+                return;
+            }
+
+            // Verknüpfte Ordner nur selbst entfernen, nicht hineinsteigen.
+            if (new DirectoryInfo(voll).LinkTarget is null)
+            {
+                foreach (string unter in Directory.GetDirectories(voll))
+                    EndgültigLöschen(unter);
+            }
+
+            Directory.Delete(voll, recursive: false);
+        }
+
+        private static string MitPräfix(string pfad)
+            => pfad.StartsWith(@"\\?\", StringComparison.Ordinal) ? pfad
+               : pfad.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + pfad.Substring(2)
+               : @"\\?\" + pfad;
+
+        /// <returns>Pfad des Elements im Papierkorb, sofern Windows ihn nennt.</returns>
+        private static string? WegräumenMitShell(string voll, bool endgültigErlaubt)
+        {
             Guid iidShellItem = typeof(IShellItem).GUID;
             int hr = SHCreateItemFromParsingName(voll, IntPtr.Zero, ref iidShellItem, out IShellItem element);
             if (hr < 0)
@@ -70,6 +250,8 @@ namespace TestImage.Bildersuche
                 operation.GetAnyOperationsAborted(out bool abgebrochen);
                 if (abgebrochen)
                     throw new IOException($"Das Löschen wurde abgebrochen: {voll}");
+
+                return beobachter.ImPapierkorb;
             }
             finally
             {
@@ -97,6 +279,13 @@ namespace TestImage.Bildersuche
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern int SHCreateItemFromParsingName(
             string pszPath, IntPtr pbc, ref Guid riid, out IShellItem ppv);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool MoveFileExW(string lpExistingFileName, string lpNewFileName, uint dwFlags);
+
+        /// <summary>GetDisplayName: Pfad im Dateisystem.</summary>
+        private const uint SIGDN_FILESYSPATH = 0x80058000;
 
         [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IShellItem
@@ -150,7 +339,7 @@ namespace TestImage.Bildersuche
             [PreserveSig] int PreCopyItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string pszNewName);
             [PreserveSig] int PostCopyItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string pszNewName, int hrCopy, IShellItem psiNewlyCreated);
             [PreserveSig] int PreDeleteItem(uint dwFlags, IShellItem psiItem);
-            [PreserveSig] int PostDeleteItem(uint dwFlags, IShellItem psiItem, int hrDelete, IShellItem psiNewlyCreated);
+            [PreserveSig] int PostDeleteItem(uint dwFlags, IShellItem psiItem, int hrDelete, IShellItem? psiNewlyCreated);
             [PreserveSig] int PreNewItem(uint dwFlags, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string pszNewName);
             [PreserveSig] int PostNewItem(uint dwFlags, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string pszNewName, [MarshalAs(UnmanagedType.LPWStr)] string pszTemplateName, uint dwFileAttributes, int hrNew, IShellItem psiNewItem);
             [PreserveSig] int UpdateProgress(uint iWorkTotal, uint iWorkSoFar);
@@ -181,6 +370,29 @@ namespace TestImage.Bildersuche
                 return E_ABORT;
             }
 
+            /// <summary>Wo das zuletzt weggeräumte Element im Papierkorb liegt.</summary>
+            public string? ImPapierkorb { get; private set; }
+
+            public int PostDeleteItem(uint dwFlags, IShellItem psiItem, int hrDelete, IShellItem? psiNewlyCreated)
+            {
+                if (hrDelete < 0 || psiNewlyCreated is null)
+                    return S_OK;
+
+                // Eine Ausnahme liefe hier in die Shell hinein.
+                try
+                {
+                    psiNewlyCreated.GetDisplayName(SIGDN_FILESYSPATH, out IntPtr text);
+                    ImPapierkorb = Marshal.PtrToStringUni(text);
+                    Marshal.FreeCoTaskMem(text);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[Papierkorb] Ablageort nicht lesbar: {ex.Message}");
+                }
+
+                return S_OK;
+            }
+
             public int StartOperations() => S_OK;
             public int FinishOperations(int hrResult) => S_OK;
             public int PreRenameItem(uint dwFlags, IShellItem psiItem, string pszNewName) => S_OK;
@@ -189,7 +401,6 @@ namespace TestImage.Bildersuche
             public int PostMoveItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, string pszNewName, int hrMove, IShellItem psiNewlyCreated) => S_OK;
             public int PreCopyItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, string pszNewName) => S_OK;
             public int PostCopyItem(uint dwFlags, IShellItem psiItem, IShellItem psiDestinationFolder, string pszNewName, int hrCopy, IShellItem psiNewlyCreated) => S_OK;
-            public int PostDeleteItem(uint dwFlags, IShellItem psiItem, int hrDelete, IShellItem psiNewlyCreated) => S_OK;
             public int PreNewItem(uint dwFlags, IShellItem psiDestinationFolder, string pszNewName) => S_OK;
             public int PostNewItem(uint dwFlags, IShellItem psiDestinationFolder, string pszNewName, string pszTemplateName, uint dwFileAttributes, int hrNew, IShellItem psiNewItem) => S_OK;
             public int UpdateProgress(uint iWorkTotal, uint iWorkSoFar) => S_OK;

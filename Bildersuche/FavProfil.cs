@@ -73,7 +73,7 @@ namespace TestImage.Bildersuche
     }
 
     /// <summary>
-    /// Verwaltet die gemerkten Profile aller Ordner in einer Datei neben der Anwendung.
+    /// Verwaltet die gemerkten Profile aller Ordner in einer Datei im Datenordner.
     ///
     /// Zweck ist das, was ohne Gedächtnis jedes Mal verlorenginge: FS wirkt sofort, das
     /// Gelernte überlebt das Aufräumen eines <c>kein_Fav</c>, und aus den als fertig
@@ -87,8 +87,7 @@ namespace TestImage.Bildersuche
         /// <summary>Unter so vielen Beispielen je Seite wäre die Richtung nur Rauschen.</summary>
         internal const int MindestBeispiele = 5;
 
-        internal static string Pfad =>
-            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, DateiName);
+        internal static string Pfad => Datenordner.Datei(DateiName);
 
         private static List<FavProfil>? _profile;
 

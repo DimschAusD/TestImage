@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows10.0.18362.0</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.18362.0</TargetFramework>
 	
 <!-- Optional, wenn du C#-Features brauchst -->
     <LangVersion>latest</LangVersion>
@@ -144,6 +144,26 @@
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!--
+    Haltungs-Plugin aus dem Projekt Koerperhaltung: gleiche Bauart und gleiche Regeln wie
+    das OCR-Plugin darüber, auch beim Veröffentlichen (-p:MitHaltungsPlugin=true nimmt es
+    mit). Anders als dort müssen beide Dateien da sein: Der Vertrag allein brächte nichts.
+    Ohne sie setzt RTMPose-m die Punkte und RTMPose-l nur die unsicheren Figuren.
+  -->
+  <PropertyGroup Condition="Exists('lib\Haltung.Vertrag.dll') And Exists('lib\Plugins\Haltung.Nativ.dll') And ('$(_IsPublishing)' != 'true' Or '$(MitHaltungsPlugin)' == 'true')">
+    <HaltungsPluginEinbauen>true</HaltungsPluginEinbauen>
+    <DefineConstants>$(DefineConstants);HALTUNG_PLUGIN</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(HaltungsPluginEinbauen)' == 'true'">
+    <Reference Include="Haltung.Vertrag">
+      <HintPath>lib\Haltung.Vertrag.dll</HintPath>
+    </Reference>
+    <None Update="lib\Plugins\Haltung.Nativ.dll"
+          Link="Plugins\Haltung.Nativ.dll"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
 
@@ -152,7 +172,7 @@
       Images\Symbole.xaml.
     -->
     <PackageReference Include="Microsoft.Xaml.Behaviors.Wpf" Version="1.1.142" />
-    <PackageReference Include="System.Drawing.Common" Version="10.0.11" />
+    <PackageReference Include="System.Drawing.Common" Version="11.0.1" />
   </ItemGroup>
 
   <!--
@@ -234,6 +254,19 @@
 
   <Target Name="KopiereLizenzenPublish" AfterTargets="Publish">
     <Copy SourceFiles="LICENSE;THIRD-PARTY-NOTICES.txt" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+
+    <!-- Lizenztext zu YOLOX und RTMPose; das Setup bringt deren Gewichte mit. -->
+    <Copy SourceFiles="lizenzen\Apache-2.0.txt" DestinationFolder="$(PublishDir)lizenzen" SkipUnchangedFiles="true" />
+
+    <!-- Bringt das Paket .NET selbst mit, gehören auch dessen Lizenz und Fremdhinweise dazu. -->
+    <ItemGroup Condition="'$(SelfContained)' == 'true'">
+      <DotNetLaufzeit Include="@(ResolvedRuntimePack)" Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'" />
+    </ItemGroup>
+    <Copy
+      Condition="'@(DotNetLaufzeit)' != ''"
+      SourceFiles="%(DotNetLaufzeit.PackageDirectory)\LICENSE.TXT;%(DotNetLaufzeit.PackageDirectory)\THIRD-PARTY-NOTICES.TXT"
+      DestinationFiles="$(PublishDir)lizenzen\dotnet-LICENSE.txt;$(PublishDir)lizenzen\dotnet-ThirdPartyNotices.txt"
+      SkipUnchangedFiles="true" />
 
     <Copy
       Condition="Exists('$(LizenzOnnxRuntimeHinweise)')"

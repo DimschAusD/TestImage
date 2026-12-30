@@ -32,8 +32,8 @@ der Bildteil und der Textteil getrennt. Zwei Wege:
    je Datei und zählen nicht auf die Repo-Grösse.
 
    Der Verweis geht bewusst auf dieses eine Release und nicht auf `latest`: Die Gewichte
-   ändern sich nicht und liegen deshalb nur dort. Spätere Releases bringen allein das
-   Programm mit — unter `latest` wären die beiden Dateien also gerade nicht zu finden.
+   ändern sich nicht und liegen deshalb nur dort. Spätere Releases bringen sie
+   nur im Setup mit, nicht einzeln — unter `latest` wären sie also nicht zu finden.
 2. Selbst exportieren, aus `openai/clip-vit-base-patch32` auf Hugging Face. Die beiden
    Ausgaben müssen genau so heissen wie oben.
 
@@ -84,7 +84,8 @@ Liegt diese Datei daneben, setzt RTMPose-l jede Figur ein zweites Mal, bei der
 RTMPose-m unsicher ist oder Punkte rät — rund die Hälfte der Figuren. Das grössere
 Modell sieht die Figur feiner (288×384 statt 192×256) und erfindet seltener Glieder,
 etwa Beine, die vom Bildrand oder Wasser verdeckt sind. Es kostet gut viermal so viel
-Rechenzeit je Figur; ohne die Datei bleibt es bei m allein.
+Rechenzeit je Figur; ohne die Datei bleibt es bei m allein. Mit dem Haltungs-Plugin
+(`lib\LIESMICH.md`) setzt RTMPose-l jede Figur, dafür nur einmal.
 
 Es ist RTMPose-l (body7, 384×288) von OpenMMLab (Apache-2.0), als `end2end.onnx`
 im offiziellen Paket

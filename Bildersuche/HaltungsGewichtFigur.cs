@@ -119,20 +119,21 @@ namespace TestImage.Bildersuche
             Point schulter = Mitte(punkte[5], punkte[6]);
             Point huefte = Mitte(punkte[11], punkte[12]);
             double rumpfLaenge = Math.Max(hatHuefte ? Abstand(schulter, huefte) : Abstand(punkte[5], punkte[6]) * 1.5, 1e-6);
-            double kopfRadius = rumpfLaenge * 0.2;
+            var (kopfMitte, kopfRadius) = Kopfkreis(punkte, sichtbar, rumpfLaenge);
             bool kopf = sichtbar[0];
 
             // Einpassen: Rahmen um alle gesehenen Punkte samt Kopf, mittig, Seitenverhältnis bleibt.
             double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
             for (int k = 0; k < 17; k++)
             {
-                if (!sichtbar[k])
+                if (!sichtbar[k] || k is >= 1 and <= 4)   // Augen und Ohren werden nicht gezeichnet
                     continue;
+                Point p = k == 0 ? kopfMitte : punkte[k];
                 double r = k == 0 ? kopfRadius : 0;
-                minX = Math.Min(minX, punkte[k].X - r);
-                maxX = Math.Max(maxX, punkte[k].X + r);
-                minY = Math.Min(minY, punkte[k].Y - r);
-                maxY = Math.Max(maxY, punkte[k].Y + r);
+                minX = Math.Min(minX, p.X - r);
+                maxX = Math.Max(maxX, p.X + r);
+                minY = Math.Min(minY, p.Y - r);
+                maxY = Math.Max(maxY, p.Y + r);
             }
 
             const double rand = 6;
@@ -143,6 +144,7 @@ namespace TestImage.Bildersuche
                 punkte[k] = new Point(punkte[k].X * massstab + versatzX, punkte[k].Y * massstab + versatzY);
             schulter = Mitte(punkte[5], punkte[6]);
             huefte = Mitte(punkte[11], punkte[12]);
+            kopfMitte = new Point(kopfMitte.X * massstab + versatzX, kopfMitte.Y * massstab + versatzY);
             kopfRadius *= massstab;
             double mitteX = w / 2;
 
@@ -156,7 +158,7 @@ namespace TestImage.Bildersuche
                 for (int k = 0; k < 17; k++)
                     gespiegelt[k] = new Point(2 * mitteX - punkte[k].X, punkte[k].Y);
                 dc.PushOpacity(spiegel);
-                ZeichneFigur(dc, gespiegelt, sichtbar, hatHuefte, kopf, kopfRadius, Stift(Schatten, 1.2), Stift(Schatten, 1.2), Stift(Schatten, 1.2), Mittellinie(Schatten));
+                ZeichneFigur(dc, gespiegelt, sichtbar, hatHuefte, kopf, new Point(2 * mitteX - kopfMitte.X, kopfMitte.Y), kopfRadius, Stift(Schatten, 1.2), Stift(Schatten, 1.2), Stift(Schatten, 1.2), Mittellinie(Schatten));
                 dc.Pop();
             }
 
@@ -207,7 +209,7 @@ namespace TestImage.Bildersuche
             }
 
             // Die Figur selbst: Strichstärke nach Gewicht.
-            ZeichneFigur(dc, punkte, sichtbar, hatHuefte, kopf, kopfRadius,
+            ZeichneFigur(dc, punkte, sichtbar, hatHuefte, kopf, kopfMitte, kopfRadius,
                 Stift(RumpfHervor ? StrichHervor : Strich, Dicke(Rumpf) + (RumpfHervor ? 0.6 : 0)),
                 Stift(ArmeHervor ? StrichHervor : Strich, Dicke(Arme) + (ArmeHervor ? 0.6 : 0)),
                 Stift(BeineHervor ? StrichHervor : Strich, Dicke(Beine) + (BeineHervor ? 0.6 : 0)),
@@ -225,10 +227,10 @@ namespace TestImage.Bildersuche
         /// Rumpf als Viereck wie im RTMPose-Skelett von „Haltung zeigen“ (Schultern, Hüften,
         /// beide Flanken), alle vier Seiten mit dem Rumpf-Gewicht: Aus Schulter- und
         /// Hüftbreite misst der Vergleich die Blickrichtung. Darin gestrichelt die Strecke
-        /// Hüftmitte → Schultermitte, deren Richtung verglichen wird. Kopf als Kreis um die
-        /// Nase, dazu Arme und Beine.
+        /// Hüftmitte → Schultermitte, deren Richtung verglichen wird. Kopf als Kreis
+        /// (<see cref="Kopfkreis"/>), dazu Arme und Beine.
         /// </summary>
-        private static void ZeichneFigur(DrawingContext dc, Point[] p, bool[] s, bool hatHuefte, bool kopf, double kopfRadius,
+        private static void ZeichneFigur(DrawingContext dc, Point[] p, bool[] s, bool hatHuefte, bool kopf, Point kopfMitte, double kopfRadius,
             Pen rumpf, Pen arme, Pen beine, Pen mittellinie)
         {
             dc.DrawLine(rumpf, p[5], p[6]);
@@ -240,7 +242,7 @@ namespace TestImage.Bildersuche
                 dc.DrawLine(rumpf, p[6], p[12]);
             }
             if (kopf)
-                dc.DrawEllipse(null, rumpf, p[0], kopfRadius, kopfRadius);
+                dc.DrawEllipse(null, rumpf, kopfMitte, kopfRadius, kopfRadius);
 
             foreach (var (a, b) in new[] { (5, 7), (7, 9), (6, 8), (8, 10) })
                 if (s[a] && s[b])
@@ -249,6 +251,41 @@ namespace TestImage.Bildersuche
             foreach (var (a, b) in new[] { (11, 13), (13, 15), (12, 14), (14, 16) })
                 if (s[a] && s[b])
                     dc.DrawLine(beine, p[a], p[b]);
+        }
+
+        /// <summary>Kopfradius in Rumpflängen, wenn die Ohren fehlen — und zugleich der kleinste.</summary>
+        private const double KopfMindestens = 0.2;
+
+        /// <summary>Grösster Kopfradius, bezogen auf Rumpf oder Schulterbreite (das Längere). Fängt falsch gesetzte Ohren ab.</summary>
+        private const double KopfHoechstens = 0.6;
+
+        /// <summary>
+        /// Mitte und Radius des Kopfes aus Nase und Ohren. Ein fester Anteil der Rumpflänge
+        /// reicht nicht: Von oben oder nah aufgenommen ist der Kopf gross und der Rumpf
+        /// verkürzt.
+        ///
+        /// Von vorn misst der Abstand der Ohren die Kopfbreite, von der Seite fallen die Ohren
+        /// zusammen, und der Weg vom Ohr zur Nase misst die Tiefe. Der grössere der beiden
+        /// Werte gilt. Beide werden zu klein, wenn der Kopf geneigt oder abgewandt ist, darum
+        /// die Untergrenze <see cref="KopfMindestens"/>.
+        ///
+        /// Die Mitte liegt nahe bei den Ohren, nicht auf der Nase: Im Profil sässe der Kreis
+        /// sonst vor dem Gesicht.
+        /// </summary>
+        private static (Point Mitte, double Radius) Kopfkreis(Point[] p, bool[] s, double rumpfLaenge)
+        {
+            double mindestens = rumpfLaenge * KopfMindestens;
+            bool links = s[3], rechts = s[4];
+            if (!s[0] || (!links && !rechts))
+                return (p[0], mindestens);
+
+            Point ohren = links && rechts ? Mitte(p[3], p[4]) : links ? p[3] : p[4];
+            double radius = Math.Max(links ? Abstand(p[0], p[3]) : 0, rechts ? Abstand(p[0], p[4]) : 0) * 0.85;
+            if (links && rechts)
+                radius = Math.Max(radius, Abstand(p[3], p[4]) * 0.6);
+
+            double hoechstens = Math.Max(rumpfLaenge, Abstand(p[5], p[6])) * KopfHoechstens;
+            return (ohren + (p[0] - ohren) * 0.25, Math.Clamp(radius, mindestens, hoechstens));
         }
 
         /// <summary>Strichstärke zum Gewicht: 1 px bei 0 %, 3,4 px bei 200 %.</summary>

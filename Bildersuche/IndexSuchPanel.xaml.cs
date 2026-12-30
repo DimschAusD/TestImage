@@ -50,8 +50,8 @@ namespace TestImage.Bildersuche
         ///
         /// Der angeklickte Knopf bekommt den Tastaturfokus, und WPF schiebt ihn
         /// daraufhin in den Blick. Diese Anfrage bleibt nicht in der Trefferfläche:
-        /// Sie wandert hoch bis zum Rollbereich des Suchfensters, der dann das ganze
-        /// Panel verschiebt. Bei einer Miniatur aus den unteren Reihen sprang die
+        /// Sie wandert hoch bis zum äusseren Rollbereich (SCV_PanelInhalt), der dann
+        /// alle Karten verschiebt. Bei einer Miniatur aus den unteren Reihen sprang die
         /// Fläche deshalb weg und zeigte oben und unten angeschnittene Reihen.
         ///
         /// Preis: Der Fokus wandert beim Tabben weiter, die Fläche rollt ihm nur
@@ -77,6 +77,37 @@ namespace TestImage.Bildersuche
             {
                 IC_ErkannteBegriffe.MinHeight = IC_ErkannteBegriffe.ActualHeight;
             }
+        }
+
+        /// <summary>
+        /// Seitentasten der Maus über dem Suchpanel: Zurück/Vor wie BTN_VerlaufZurück und
+        /// BTN_VerlaufVor. Als Ereignis, weil eine MouseBinding die Seitentasten nicht kennt.
+        /// </summary>
+        private void IndexSuchPanel_MouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (DataContext is not AufgabeViewModel vm)
+            {
+                return;
+            }
+
+            ICommand? befehl = e.ChangedButton switch
+            {
+                MouseButton.XButton1 => vm.CommandExecuteBildVerlaufZurückCommand,
+                MouseButton.XButton2 => vm.CommandExecuteBildVerlaufVorCommand,
+                _ => null,
+            };
+
+            if (befehl is null)
+            {
+                return;
+            }
+
+            if (befehl.CanExecute(null))
+            {
+                befehl.Execute(null);
+            }
+
+            e.Handled = true;
         }
 
         private void BegriffChip_AlleAnzeigen(object sender, RoutedEventArgs e)

@@ -120,6 +120,12 @@ namespace TestImage
             if (_dragEventArgs.Data.GetData(DataFormats.FileDrop) is string[] files)
             {
                 filesDropped.OnFileDrop(files);
+
+                // Nachgereicht: Während dieser Rückmeldung hängt der Explorer noch am Zug.
+                var fläche = (FrameworkElement)_sender;
+                fläche.Dispatcher.BeginInvoke(
+                    () => FensterVordergrund.Hole(Window.GetWindow(fläche)),
+                    System.Windows.Threading.DispatcherPriority.Input);
             }
         }
     }

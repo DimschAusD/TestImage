@@ -632,21 +632,22 @@ namespace TestImage.Bildersuche
 
                     // Erst alles laden, dann vergleichen: Die Farbrichtungen der Bilder
                     // (ErweitereUmBildFarben) brauchen sämtliche Vektoren der Suche.
-                    var alle = new List<IndexEntry>();
-                    foreach (string o in ordner)
+                    // Mehrere Leser, aber in der Reihenfolge der Ordner abgelegt, damit
+                    // jeder Lauf dieselben Farbrichtungen und Treffer ergibt.
+                    var jeOrdner = new List<IndexEntry>?[ordner.Count];
+                    Parallel.For(0, ordner.Count, new ParallelOptions { MaxDegreeOfParallelism = IndexLeser, CancellationToken = abbruch }, i =>
                     {
-                        abbruch.ThrowIfCancellationRequested();
-
-                        string cache = Path.Combine(o, CacheDateiName);
-                        if (Directory.Exists(o) && File.Exists(cache))
+                        string cache = Path.Combine(ordner[i], CacheDateiName);
+                        if (File.Exists(cache))
                         {
                             var index = new ImageIndex(_cnn!);
                             index.Load(cache, nurAusDiesemOrdner: true);
-                            alle.AddRange(index.Entries.Where(e => e.Descriptor.Length > 0));
+                            jeOrdner[i] = index.Entries.Where(e => e.Descriptor.Length > 0).ToList();
                         }
 
-                        fortschritt?.Report((++fertig, ordner.Count));
-                    }
+                        fortschritt?.Report((Interlocked.Increment(ref fertig), ordner.Count));
+                    });
+                    var alle = jeOrdner.Where(l => l is not null).SelectMany(l => l!).ToList();
 
                     float[][] farbRaum = ErweitereUmBildFarben(
                         textRaum, alle.Select(e => e.Descriptor).ToList(), abbruch);
@@ -833,6 +834,117 @@ namespace TestImage.Bildersuche
                 _personNein ??= _text!.Embed("a picture with no people");
                 return (_personJa, _personNein);
             }
+        }
+
+        private static readonly string[] LiegtVorlagen =
+        {
+            "a woman lying on a bed", "a person lying on her back", "lying down, view from her feet",
+        };
+
+        private static readonly string[] StehtVorlagen =
+        {
+            "a woman standing", "a person standing upright", "a standing pose",
+        };
+
+        private float[]? _liegtRichtung;
+
+        /// <summary>Mittel der Vorlagen für „liegt“ minus Mittel der Vorlagen für „steht“, einmal berechnet.</summary>
+        private float[] HoleLiegtRichtung()
+        {
+            lock (_farbRaumSperre)
+            {
+                if (_liegtRichtung is not null)
+                    return _liegtRichtung;
+
+                float[]? summe = null;
+                foreach (var (vorlagen, vorzeichen) in new[] { (LiegtVorlagen, 1f), (StehtVorlagen, -1f) })
+                    foreach (string vorlage in vorlagen)
+                    {
+                        float[] text = _text!.Embed(vorlage);
+                        summe ??= new float[text.Length];
+                        for (int d = 0; d < text.Length; d++)
+                            summe[d] += vorzeichen * text[d] / vorlagen.Length;
+                    }
+
+                return _liegtRichtung = summe!;
+            }
+        }
+
+        /// <summary>So viele Bildindexe lesen <see cref="LiegtWerteAsync"/> und die Suche ohne Farbe gleichzeitig; mehr bringen auf einer USB-Platte nichts.</summary>
+        private const int IndexLeser = 4;
+
+        /// <summary>
+        /// Schon gelesene Werte je Bildindex, nach Dateiname. Bleibt bis zum Programmende: Von
+        /// kalter Platte dauert ein grosser Bildindex Sekunden, und bei der nächsten Suche
+        /// liegen die Treffer oft in denselben Ordnern.
+        /// </summary>
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Dictionary<string, float>> _liegtJeIndex
+            = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>„Liegt statt steht“ für jedes Bild eines Bildindex, nach Dateiname.</summary>
+        private Dictionary<string, float> LiegtWerteDesIndex(string cache, float[] richtung)
+        {
+            // Nach dem Neuindizieren gilt der alte Stand nicht mehr.
+            string schluessel = cache + "|" + File.GetLastWriteTimeUtc(cache).Ticks;
+            return _liegtJeIndex.GetOrAdd(schluessel, _ =>
+            {
+                // Über den Dateinamen: Der Index hält die Pfade vom Zeitpunkt des Indexierens
+                // fest. Darum auch ohne nurAusDiesemOrdner: Das listet bei fremden Pfaden (anderer
+                // Laufwerksbuchstabe) den ganzen Ordner auf und verdoppelt so die Lesezeit.
+                var index = new ImageIndex(_cnn!);
+                index.Load(cache);
+
+                var werte = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+                foreach (var eintrag in index.Entries)
+                    if (eintrag.Descriptor.Length > 0)
+                        werte[Path.GetFileName(eintrag.Path)] = Skalar(eintrag.Descriptor, richtung);
+                return werte;
+            });
+        }
+
+        /// <summary>
+        /// Wie sehr CLIP jedes Bild für „liegt“ statt „steht“ hält, aus den gespeicherten
+        /// Bildvektoren. Gemessen: Figuren mit waagrechtem Rumpf um +0,034, ganze stehende
+        /// Figuren um −0,027. Die Körperpunkte allein geben das nicht her: Von den Füssen her
+        /// aufgenommen steht eine liegende Figur senkrecht im Bild.
+        ///
+        /// Gelesen werden nur die Indexe der Ordner, in denen die Bilder liegen; bei einer
+        /// Ablage ohne eigenen Index der des Ordners darüber. Bilder ohne Vektor fehlen im
+        /// Ergebnis.
+        /// </summary>
+        public async Task<Dictionary<string, float>> LiegtWerteAsync(
+            IReadOnlyCollection<string> pfade, IProgress<(int Fertig, int Gesamt)>? fortschritt, CancellationToken abbruch)
+        {
+            var werte = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+            if (pfade.Count == 0 || !await StelleSicherGeladenAsync().ConfigureAwait(false))
+                return werte;
+
+            return await Task.Run(() =>
+            {
+                float[] richtung = HoleLiegtRichtung();
+                var ordner = pfade.GroupBy(p => Path.GetDirectoryName(p) ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToList();
+                int fertig = 0;
+
+                Parallel.ForEach(ordner, new ParallelOptions { MaxDegreeOfParallelism = IndexLeser, CancellationToken = abbruch }, gruppe =>
+                {
+                    string cache = Path.Combine(gruppe.Key, CacheDateiName);
+                    if (!File.Exists(cache) && Path.GetDirectoryName(gruppe.Key) is { Length: > 0 } darueber)
+                        cache = Path.Combine(darueber, CacheDateiName);
+
+                    if (File.Exists(cache))
+                    {
+                        var gelesen = LiegtWerteDesIndex(cache, richtung);
+                        foreach (string pfad in gruppe)
+                            if (gelesen.TryGetValue(Path.GetFileName(pfad), out float wert))
+                                lock (werte)
+                                    werte[pfad] = wert;
+                    }
+
+                    fortschritt?.Report((Interlocked.Increment(ref fertig), ordner.Count));
+                });
+
+                return werte;
+            }, abbruch).ConfigureAwait(false);
         }
 
         private static float Skalar(float[] a, float[] b)
@@ -1179,11 +1291,16 @@ namespace TestImage.Bildersuche
         /// selben Ordner. Meldet den Fortschritt (fertig/gesamt/Datei).
         /// Rückgabe: Anzahl der Bilder im Index (0, falls Modelle fehlen).
         /// </summary>
+        /// <param name="masse">Zählt die Grösse der geladenen Bilder mit, für den Verlauf.</param>
         public async Task<int> IndexiereOrdnerAsync(
             string ordner,
             IProgress<(int done, int total, string file)>? progress = null,
-            CancellationToken cancel = default)
+            CancellationToken cancel = default,
+            BildmassSammler? masse = null)
         {
+            LetzteVerarbeiteteBilder = 0;
+            LetzteUebersprungene = 0;
+
             if (!await StelleSicherGeladenAsync().ConfigureAwait(false)) return 0;
             if (string.IsNullOrEmpty(ordner) || !Directory.Exists(ordner)) return 0;
 
@@ -1211,15 +1328,25 @@ namespace TestImage.Bildersuche
                 string cache = Path.Combine(ordner, CacheDateiName);
                 index.Load(cache, nurAusDiesemOrdner: true);
 
-                // Direkt nach dem Laden ablesen: Ein Indexlauf ändert diesen Wert nicht mehr.
+                // Direkt nach dem Laden ablesen: Ein Indexlauf ändert diese Werte nicht mehr.
                 LetzteFremdeEintraege = index.FremdeEintraege;
+                LetzteUebernommeneEintraege = index.UebernommeneEintraege;
 
                 index.IndexFolder(ordner, p =>
                 {
                     long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                     try
                     {
-                        return WpfImaging.LoadRgb(p);
+                        var bild = WpfImaging.LoadRgbNacheinander(p, 512, cancel, out var mass);
+
+                        // Hier und nicht nach dem Netz: ImageIndex meldet den Fortschritt
+                        // beim Beginn eines Bildes, Tempo und Grösse gehören so zusammen.
+                        masse?.Melde(mass);
+
+                        // Noch einmal vor dem Netz, das gleich danach rechnet: Dessen
+                        // Hilfsfäden nähmen einem angesehenen Bild sonst die Kerne weg.
+                        KlickVorfahrt.Warte(cancel);
+                        return bild;
                     }
                     finally
                     {
@@ -1231,6 +1358,7 @@ namespace TestImage.Bildersuche
                     }
                 }, recursive: false, progress: progress, cancel: cancel, maxParallel: grad);
 
+                LetzteUebersprungene = index.Uebersprungene;
                 index.Save(cache);
 
                 gesamtUhr.Stop();
@@ -1240,6 +1368,7 @@ namespace TestImage.Bildersuche
                 LetzteVerarbeiteteBilder = verarbeitet;
                 LetzteParallelitaet = grad;
                 LetzteAufgeraeumteEintraege = index.EntfernteEintraege;
+                LetzteUnlesbare = index.Unlesbare;
 
                 return index.Count;
             }, cancel).ConfigureAwait(false);
@@ -1276,6 +1405,25 @@ namespace TestImage.Bildersuche
         /// erschiene in jeder Suche doppelt.
         /// </summary>
         public int LetzteFremdeEintraege { get; private set; }
+
+        /// <summary>
+        /// Beim letzten Lauf auf diesen Ordner umgeschriebene Fremdeinträge — das Bild lag
+        /// hier mit gleichem Namen, gleicher Grösse und Zeit (kopierter Ordner, anderer
+        /// Laufwerksbuchstabe). Sie mussten nicht neu berechnet werden.
+        /// </summary>
+        public int LetzteUebernommeneEintraege { get; private set; }
+
+        /// <summary>
+        /// Dateien des Ordners, die sich nicht als Bild laden lassen (leer, abgebrochener
+        /// Download). Sie werden übersprungen, bis sie sich ändern.
+        /// </summary>
+        public int LetzteUnlesbare { get; private set; }
+
+        /// <summary>
+        /// Beim letzten Lauf übergangene Bilder, die noch im Index fehlen, siehe
+        /// <see cref="ImageIndex.Uebersprungene"/>.
+        /// </summary>
+        public int LetzteUebersprungene { get; private set; }
 
         /// <summary>
         /// Tatsächlich neu verarbeitete Bilder. Unveränderte Dateien überspringt der

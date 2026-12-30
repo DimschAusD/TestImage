@@ -547,7 +547,17 @@
                         x:Name="MNI_SchwebeExplorerÖffnen"
                         Command="{Binding CommandExecuteDateiImExplorerÖffnenCommand}"
                         CommandParameter="{Binding Tag, RelativeSource={RelativeSource AncestorType={x:Type ContextMenu}}}"
-                        Header="Explorer öffnen" />
+                        Header="Im Explorer zeigen">
+                        <MenuItem.Icon>
+                            <TextBlock
+                                x:Name="IC_SchwebeExplorerÖffnen"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                FontFamily="Segoe MDL2 Assets"
+                                FontSize="15"
+                                Text="&#xEC50;" />
+                        </MenuItem.Icon>
+                    </MenuItem>
                 </ContextMenu>
             </ListBox.ContextMenu>
 

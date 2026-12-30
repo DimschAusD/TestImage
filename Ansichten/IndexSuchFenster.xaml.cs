@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace TestImage.Ansichten
@@ -135,9 +136,10 @@ namespace TestImage.Ansichten
         /// Normalansicht (siehe <c>NormalAnsicht.ZeigeSuchfenster</c>), also führt derselbe
         /// Aufruf hierhin, den <c>FileDragDropHelper</c> an der Bildfläche auslöst.
         ///
-        /// <b>Warum nicht schon beim Hereinziehen verstecken</b>, damit derselbe Zug auf der
-        /// Bildfläche landet: Dann käme man mit einem Ordner nicht mehr zur Index-Karte, weil
-        /// das Fenster verschwindet, bevor man sie erreicht.
+        /// <b>Wann es dazu noch kommt:</b> Eine einzelne Bilddatei über der Bildfläche
+        /// versteckt das Fenster schon beim Hereinziehen
+        /// (<see cref="Fenster_PreviewDragOver"/>). Hier landet, was übrig bleibt — mehrere
+        /// Dateien, Ordner, oder ein Suchfenster neben dem Hauptfenster.
         ///
         /// <c>Close</c> statt <c>Hide</c>, damit derselbe Weg wie beim Kreuz gilt: Das
         /// Fenster wird nur versteckt, Grösse und Position bleiben, und
@@ -157,6 +159,9 @@ namespace TestImage.Ansichten
 
             e.Handled = true;
 
+            // Losgelassen, bevor das vorgemerkte Verstecken an der Reihe war.
+            BeendeZug(abgelegt: false);
+
             string[]? pfade = HolePfade(e);
 
             Dispatcher.BeginInvoke(
@@ -171,9 +176,144 @@ namespace TestImage.Ansichten
                         // selbst; hier gibt es nichts, was danach noch zu tun wäre.
                         _ = ziel.OnFileDrop(pfade);
                     }
+
+                    // Das Hauptfenster tritt an die Stelle des Suchfensters: Sonst bliebe
+                    // der Explorer vorn, und es bräuchte noch einen Klick.
+                    FensterVordergrund.Hole(Owner);
                 }),
                 DispatcherPriority.Background);
         }
+
+        #region Platz machen, solange ein Bild gezogen wird
+
+        /// <summary>True, solange das Fenster nur für einen laufenden Zug weg ist.</summary>
+        private bool _fürZugVersteckt;
+
+        private DispatcherTimer? _zugWächter;
+
+        /// <summary>Wie oft der Wächter den Zug hintereinander nicht mehr gesehen hat.</summary>
+        private int _zugVermisst;
+
+        /// <summary>
+        /// Eine einzelne Bilddatei ist für die Bildfläche bestimmt: Das Fenster verschwindet,
+        /// damit man sieht, wohin sie fällt. Wird der Zug abgebrochen, kommt es zurück.
+        ///
+        /// Ordner lassen es stehen, sie gehören auf den Index-Knopf oder die
+        /// Index-Ordner-Karte. Ist die Karte offen, bleibt es auch bei einer Bilddatei —
+        /// die Karte nimmt deren Ordner.
+        ///
+        /// <b>Nur, wenn unter dem Zeiger wirklich die Bildfläche liegt.</b> Steht das Fenster
+        /// daneben, käme der Desktop oder ein Explorer-Fenster zum Vorschein, und Loslassen
+        /// verschöbe dort die Datei.
+        /// </summary>
+        private void Fenster_PreviewDragOver(object sender, DragEventArgs e)
+        {
+            if (_fürZugVersteckt
+                || DataContext is not AufgabeViewModel { IsIndexOrdnerKarteOffen: false }
+                || !IstDateiZiehen(e)
+                || HolePfade(e) is not [var pfad]
+                || !AufgabeViewModel.IstAnzeigbar(pfad)
+                || !LiegtÜberBildfläche(PointToScreen(e.GetPosition(this))))
+            {
+                return;
+            }
+
+            _fürZugVersteckt = true;
+
+            // Nachgereicht: Während dieser Rückmeldung hängt der Explorer noch am Zug.
+            Dispatcher.BeginInvoke(new Action(VersteckeFürZug), DispatcherPriority.Input);
+        }
+
+        private bool LiegtÜberBildfläche(Point aufBildschirm)
+        {
+            if (Owner is not { IsVisible: true } besitzer || besitzer.WindowState == WindowState.Minimized)
+            {
+                return false;
+            }
+
+            var element = besitzer.InputHitTest(besitzer.PointFromScreen(aufBildschirm)) as Visual;
+            for (DependencyObject? d = element; d is not null; d = VisualTreeHelper.GetParent(d))
+            {
+                if (FileDragDropHelper.GetIsFileDragDropEnabled(d))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void VersteckeFürZug()
+        {
+            if (!_fürZugVersteckt)
+            {
+                return;
+            }
+
+            // Auch bereits behandelte Ereignisse: Jede Ablage im Hauptfenster beendet den Zug.
+            Owner?.AddHandler(DragDrop.DropEvent, new DragEventHandler(Hauptfenster_Drop), handledEventsToo: true);
+
+            if (_zugWächter is null)
+            {
+                _zugWächter = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+                _zugWächter.Tick += (_, _) => PrüfeZug();
+            }
+
+            _zugVermisst = 0;
+            _zugWächter.Start();
+            Hide();
+        }
+
+        private void Hauptfenster_Drop(object sender, DragEventArgs e)
+            => Dispatcher.BeginInvoke(new Action(() => BeendeZug(abgelegt: true)));
+
+        /// <summary>
+        /// Erst der zweite Blick ohne gedrückte Taste gilt als Abbruch: Zwischen dem
+        /// Loslassen und dem Drop liegt ein Augenblick.
+        /// </summary>
+        private void PrüfeZug()
+        {
+            if (OrdnerDropHelper.IstMaustasteGedrückt())
+            {
+                _zugVermisst = 0;
+            }
+            else if (++_zugVermisst >= 2)
+            {
+                BeendeZug(abgelegt: false);
+            }
+        }
+
+        private void BeendeZug(bool abgelegt)
+        {
+            if (!_fürZugVersteckt)
+            {
+                return;
+            }
+
+            _fürZugVersteckt = false;
+            _zugWächter?.Stop();
+            Owner?.RemoveHandler(DragDrop.DropEvent, new DragEventHandler(Hauptfenster_Drop));
+
+            if (abgelegt)
+            {
+                // Wie das Kreuz: IsSuchleisteOffen wird in OnClosing nachgezogen.
+                Close();
+                return;
+            }
+
+            if (IsVisible || DataContext is not AufgabeViewModel { IsSuchleisteOffen: true })
+            {
+                return;
+            }
+
+            // Ohne den Explorer zu verdrängen, aus dem gerade gezogen wurde. Maximiert
+            // lässt WPF das nicht zu, dann kommt das Fenster eben aktiv zurück.
+            ShowActivated = WindowState == WindowState.Maximized;
+            Show();
+            ShowActivated = true;
+        }
+
+        #endregion
 
         /// <summary>
         /// Gezogene Pfade herausholen, oder null. Muss noch im Ereignis geschehen: Nach dem

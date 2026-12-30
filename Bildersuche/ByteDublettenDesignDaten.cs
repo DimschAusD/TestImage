@@ -14,6 +14,19 @@ namespace TestImage.Bildersuche
     {
         public ByteDublettenDesignDaten()
         {
+            // Gleicher Name, gleiche Grösse, anderer Inhalt: steht immer oben.
+            var abweichung = new InhaltsAbweichung();
+            abweichung.Nimm(new byte[] { 1, 2, 3, 4 }, new byte[] { 1, 2, 3, 5 });
+            Add(new ByteDublettenTreffer
+            {
+                DublettenDatei = @"C:\Downloads\Neu\Film.mkv",
+                ReferenzDatei = @"C:\Videos\Film.mkv",
+                GroesseBytes = 1_503_238_553,
+                ReferenzGroesseBytes = 1_503_238_553,
+                Abweichung = abweichung,
+                IstMarkiert = false
+            });
+
             // Bestätigtes Duplikat, zum Löschen vorgemerkt.
             Add(new ByteDublettenTreffer
             {

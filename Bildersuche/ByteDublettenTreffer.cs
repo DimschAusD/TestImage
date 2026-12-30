@@ -41,10 +41,20 @@ namespace TestImage.Bildersuche
             => IstNurNamensTreffer && ReferenzGroesseBytes != GroesseBytes;
 
         /// <summary>
+        /// Gesetzt, wenn die Dateien gleich heissen und gleich gross sind, sich im Inhalt
+        /// aber unterscheiden — keine Dublette, sondern womöglich eine beschädigte Kopie.
+        /// </summary>
+        public InhaltsAbweichung? Abweichung { get; init; }
+
+        public bool IstInhaltAbweichend => Abweichung is not null;
+
+        /// <summary>
         /// Kurzer Hinweis für die Trefferliste, wie sicher der Treffer ist.
         /// Leer, wenn der Inhalt geprüft wurde — dann gibt es nichts anzumerken.
         /// </summary>
-        public string PruefungHinweis => !IstNurNamensTreffer
+        public string PruefungHinweis => Abweichung is not null
+            ? Abweichung.Kurz
+            : !IstNurNamensTreffer
             ? string.Empty
             : HatAbweichendeGroesse
                 ? $"nur Name — Bestand {LesbareGroesse(ReferenzGroesseBytes)}"
@@ -59,6 +69,8 @@ namespace TestImage.Bildersuche
         /// </summary>
         public string PruefungTooltip => !IstBestaetigt
             ? "Nur aufgelistet — mit dem Referenzbestand noch nicht verglichen."
+            : Abweichung is not null
+            ? Abweichung.Erklärung
             : !IstNurNamensTreffer
             ? "Inhalt geprüft — die Dateien sind identisch."
             : HatAbweichendeGroesse
@@ -91,6 +103,13 @@ namespace TestImage.Bildersuche
         public string DublettenDateiName => Path.GetFileName(DublettenDatei);
 
         public string DublettenOrdner => Path.GetDirectoryName(DublettenDatei) ?? string.Empty;
+
+        /// <summary>
+        /// Ordner zum Anzeigen: bei einem Handy-Spiegel der Ordner auf dem Handy
+        /// („Dieser PC\Mein Handy\…"), denn dort wird gelöscht. Sonst wie
+        /// <see cref="DublettenOrdner"/>.
+        /// </summary>
+        public string DublettenOrdnerAnzeige => HandySpiegel.AnzeigeOrdner(DublettenDatei) ?? DublettenOrdner;
 
         public string ReferenzOrdner => Path.GetDirectoryName(ReferenzDatei) ?? string.Empty;
 

@@ -27,7 +27,7 @@ namespace TestImage
         /// ein indizierter Ordner geöffnet wird.
         /// </summary>
         public ObservableCollection<IndexOrdnerEintrag> IndexOrdnerListe { get; } =
-            new(IndexOrdnerVerzeichnis.Alle());
+            new(IndexOrdnerVerzeichnis.Alle(pruefen: false));
 
         /// <summary>
         /// Zusammenfassung über der Liste, z. B. „12 Ordner · 8.430 Bilder".
@@ -37,11 +37,11 @@ namespace TestImage
 
         /// <summary>Steuert, ob die Liste überhaupt angezeigt wird.</summary>
         [ObservableProperty]
-        public partial bool HatIndexOrdner { get; set; } = IndexOrdnerVerzeichnis.Alle().Count > 0;
+        public partial bool HatIndexOrdner { get; set; } = IndexOrdnerVerzeichnis.Alle(pruefen: false).Count > 0;
 
         private static string FasseIndexOrdnerZusammen()
         {
-            int gesamt = IndexOrdnerVerzeichnis.Alle().Count;
+            int gesamt = IndexOrdnerVerzeichnis.Alle(pruefen: false).Count;
             if (gesamt == 0)
             {
                 return "keine Ordner bekannt";
@@ -55,12 +55,94 @@ namespace TestImage
                  + (fehlend > 0 ? $" · {fehlend} fehlen" : string.Empty);
         }
 
-        /// <summary>Liest das Verzeichnis neu ein und aktualisiert die Anzeige.</summary>
+        /// <summary>
+        /// Zeigt das Verzeichnis sofort mit dem zuletzt bekannten Stand und prüft im
+        /// Hintergrund, welche Ordner noch da sind.
+        /// </summary>
         private void AktualisiereIndexOrdner()
+        {
+            ZeigeIndexOrdner();
+            _ = PruefeIndexOrdnerAsync();
+        }
+
+        private bool _indexOrdnerPruefungLäuft;
+        private bool _indexOrdnerNochmalPruefen;
+
+        /// <summary>
+        /// Prüft alle bekannten Ordner im Hintergrund und zeigt die Liste neu, wenn sich
+        /// etwas geändert hat. Im UI-Faden stünde die Oberfläche dafür still, samt
+        /// Warte-Indikator. Aufruf aus dem UI-Faden; kommt während einer Prüfung ein
+        /// weiterer, läuft danach genau eine weitere Runde statt zweier nebeneinander.
+        /// </summary>
+        private async Task PruefeIndexOrdnerAsync()
+        {
+            _indexOrdnerNochmalPruefen = true;
+            if (_indexOrdnerPruefungLäuft)
+            {
+                return;
+            }
+
+            _indexOrdnerPruefungLäuft = true;
+            try
+            {
+                while (_indexOrdnerNochmalPruefen)
+                {
+                    _indexOrdnerNochmalPruefen = false;
+
+                    var eintraege = IndexOrdnerVerzeichnis.Alle(pruefen: false);
+                    var vorhanden = await Task.Run(() => IndexOrdnerVerzeichnis.PruefeVorhanden(eintraege));
+
+                    bool geaendert = false;
+                    for (int i = 0; i < eintraege.Count; i++)
+                    {
+                        if (eintraege[i].Existiert != vorhanden[i])
+                        {
+                            eintraege[i].Existiert = vorhanden[i];
+                            geaendert = true;
+                        }
+                    }
+
+                    if (geaendert)
+                    {
+                        ZeigeIndexOrdner();
+                    }
+                }
+            }
+            finally
+            {
+                _indexOrdnerPruefungLäuft = false;
+            }
+        }
+
+        /// <summary>
+        /// Ein Laufwerk kam dazu oder ist weg: Liste und Ordnerzahlen nachziehen. Ohne das
+        /// blieben die Ordner einer zurückgekehrten Platte als fehlend stehen, und jede Suche
+        /// über alle Ordner liesse sie aus.
+        /// </summary>
+        internal void LaufwerkGewechselt(bool angesteckt)
+        {
+            if (angesteckt)
+            {
+                Laufwerkskunde.Vergiss();
+
+                // Lag der angezeigte Ordner auf dieser Platte, ist sein Wächter mit ihr
+                // gestorben. Abmelden, damit derselbe Ordner neu überwacht wird.
+                if (!AktuellerOrdnerIndiziert)
+                {
+                    _indexWaechter.Ueberwache(null);
+                    PruefeAktuellerOrdnerIndiziert(erzwingen: true);
+                }
+            }
+
+            _ = PruefeIndexOrdnerAsync();
+        }
+
+        /// <summary>Füllt Liste und Zahlen aus dem bekannten Stand, ohne die Platte zu fragen.</summary>
+        private void ZeigeIndexOrdner()
         {
             IndexOrdnerListe.Clear();
 
-            foreach (var eintrag in IndexOrdnerVerzeichnis.Alle())
+            foreach (var eintrag in IndexOrdnerVerzeichnis.Alle(pruefen: false))
             {
                 IndexOrdnerListe.Add(eintrag);
             }
@@ -88,7 +170,10 @@ namespace TestImage
         private void MerkeOrdnerFallsIndiziert(string? ordner)
         {
             IndexOrdnerVerzeichnis.Merke(ordner, bilder: 0);
-            AktualisiereIndexOrdner();
+
+            // Ohne Prüfung aller Ordner: Sie läse neben dem Bild, das gerade lädt, vom
+            // selben Laufwerk. Beim Start und beim Öffnen der Ordnerkarte wird geprüft.
+            ZeigeIndexOrdner();
         }
 
         #region Wächter auf die Indexdatei
@@ -126,6 +211,11 @@ namespace TestImage
             // Der Wächter meldet auch das *Auftauchen* der Datei. Dann hat gerade ein
             // Indexlauf geschrieben, und dessen Meldungen dürfen nicht abgeräumt werden.
             if (AktuellerOrdnerIndiziert || IndexLaeuft)
+                return;
+
+            // Laufwerk weg ist nicht gelöscht: Meldungen und Treffer gelten wieder, sobald
+            // es zurück ist.
+            if (AktuellerBildOrdner() is { Length: > 0 } bildOrdner && !Laufwerkskunde.IstErreichbar(bildOrdner))
                 return;
 
             // Index gelöscht: auch die Meldungen zurücksetzen, nicht nur die Befehle.
@@ -230,7 +320,7 @@ namespace TestImage
                 int neu = 0;
                 foreach (string ordner in gefunden)
                 {
-                    if (IndexOrdnerVerzeichnis.Alle().All(
+                    if (IndexOrdnerVerzeichnis.Alle(pruefen: false).All(
                             e => !string.Equals(e.Pfad, ordner, StringComparison.OrdinalIgnoreCase)))
                     {
                         neu++;
@@ -339,6 +429,11 @@ namespace TestImage
         ///
         /// Übergangen werden nur Systemordner (Papierkorb, System Volume Information) —
         /// Bilder darin sind gelöschte Bilder.
+        ///
+        /// Verschwindet das Laufwerk mittendrin, wartet der Lauf, bis es zurück ist, und
+        /// nimmt sich den angefangenen Ordner noch einmal vor
+        /// (<see cref="WarteAufLaufwerkAsync"/>). Sonst schlüge jeder weitere Ordner in
+        /// Sekundenbruchteilen fehl, und der Lauf meldete sich als fertig.
         /// </summary>
         [RelayCommand(CanExecute = nameof(CanExecuteOrdnerBaumIndexieren), IncludeCancelCommand = true)]
         private async Task CommandExecuteOrdnerBaumIndexieren(string? wurzel, CancellationToken token)
@@ -367,6 +462,8 @@ namespace TestImage
             IndexLaeuft = true;
             IndexFortschritt = 0;
             IndexFortschrittText = "Suche Bilder …";
+            IndexLaufOrdner = $"„{OrdnerAnzeigename(wurzel)}“";
+            BeginneIndexVerlauf(mitWasserzeichen: false);
 
             // Sofort zeigen, dass der Abbruch angekommen ist: Was gerade gerechnet wird,
             // läuft noch bis zur nächsten Prüfstelle.
@@ -391,6 +488,26 @@ namespace TestImage
             string? angefangen = null;
             string? bildOrdner = AktuellerBildOrdner();
 
+            // Für den zweiten Versuch eines Ordners: wer ihn schon hatte, wessen Unterordner
+            // schon auf dem Stapel liegen und wer ohne Index begann.
+            var wiederholt = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var gestapelt = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var neuBegonnen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int aussetzer = 0;
+
+            // Nach einem Aussetzer immer noch einmal. Sonst genau einmal: Das Laufwerk kann
+            // zwischen Fehler und Nachsehen schon wieder da sein.
+            async Task<bool> NochEinmalAsync(string ordner)
+            {
+                if (await WarteAufLaufwerkAsync(ordner, token))
+                {
+                    aussetzer++;
+                    return true;
+                }
+
+                return wiederholt.Add(ordner);
+            }
+
             try
             {
                 if (!await Task.Run(() => BaumHatBilder(wurzel, token), token))
@@ -412,6 +529,10 @@ namespace TestImage
                 var haltungen = HaltungsDienst;
                 HaltungsService? haltungsAbgleich =
                     await Task.Run(() => haltungen.Verfuegbar, token) ? haltungen : null;
+                if (haltungsAbgleich is null)
+                {
+                    IndexSchrittEntfällt(IndexVerlaufHaltung);
+                }
 
                 // ── Durchgang 1: CLIP-Index, Ordner für Ordner, wie sie gefunden werden ──
                 //
@@ -420,26 +541,54 @@ namespace TestImage
                 var stapel = new Stack<string>();
                 stapel.Push(wurzel);
 
+                // Ein Verlauf über alle Ordner. Das Durchsehen fertiger Ordner zählt mit
+                // und zeigt sich als Senke: Dort wird gesucht, nicht gerechnet.
+                IndexVerlaufClip.Starte();
+
                 while (stapel.Count > 0)
                 {
                     token.ThrowIfCancellationRequested();
                     string aktuell = stapel.Pop();
                     durchsucht++;
 
+                    // Der Anfang bleibt über alle Ordner gleich, und der Ordnername steht in
+                    // IndexLaufOrdner: Vorn im Satz verschöbe er mit jedem Ordner die Zahlen.
+                    string kopf = $"{bearbeitet.Count} Ordner indexiert, {durchsucht} durchgesehen";
                     IndexFortschritt = 0;
-                    IndexFortschrittText =
-                        $"Durchsuche „{Path.GetFileName(aktuell)}“ … ({durchsucht} Ordner durchgesehen, {bearbeitet.Count} indexiert)";
+                    IndexFortschrittText = $"{kopf} …";
+                    IndexLaufOrdner = $"„{OrdnerAnzeigename(aktuell)}“";
 
                     // Jeder Gang zur Platte im Hintergrund — auf einer langsamen Platte
                     // stünde sonst das Fenster.
                     var befund = await Task.Run(() => PruefeOrdnerFuerIndex(aktuell, haltungsAbgleich, token), token);
 
-                    for (int u = befund.Unterordner.Count - 1; u >= 0; u--)
+                    if (!befund.Lesbar)
                     {
-                        stapel.Push(befund.Unterordner[u]);
+                        if (await NochEinmalAsync(aktuell))
+                        {
+                            stapel.Push(aktuell);
+                            durchsucht--;
+                            continue;
+                        }
+
+                        fehler++;
+                        letzterFehler = $"„{OrdnerAnzeigename(aktuell)}“: nicht lesbar";
                     }
 
-                    if (befund.HaltungenFehlend > 0)
+                    if (gestapelt.Add(aktuell))
+                    {
+                        for (int u = befund.Unterordner.Count - 1; u >= 0; u--)
+                        {
+                            stapel.Push(befund.Unterordner[u]);
+                        }
+                    }
+
+                    if (!befund.Lesbar)
+                    {
+                        continue;
+                    }
+
+                    if (befund.HaltungenFehlend > 0 && !haltungsOrdner.Contains(aktuell))
                     {
                         haltungsOrdner.Add(aktuell);
                     }
@@ -455,11 +604,18 @@ namespace TestImage
                         continue;
                     }
 
-                    bool neu = !befund.HatIndex;
-                    string kopf = neu
-                        ? $"Ordner {bearbeitet.Count + 1} „{Path.GetFileName(aktuell)}“"
-                        : $"Ordner {bearbeitet.Count + 1} „{Path.GetFileName(aktuell)}“ ({befund.Abweichungen} Abweichungen zum Index)";
-                    IndexFortschrittText = $"{kopf} – starte …";
+                    if (!befund.HatIndex)
+                    {
+                        neuBegonnen.Add(aktuell);
+                    }
+
+                    bool neu = neuBegonnen.Contains(aktuell);
+                    if (!neu)
+                    {
+                        IndexLaufOrdner = $"„{OrdnerAnzeigename(aktuell)}“ ({befund.Abweichungen} Abweichungen zum Index)";
+                    }
+
+                    IndexVerlaufClip.NächsterAbschnitt();
                     var ordnerUhr = System.Diagnostics.Stopwatch.StartNew();
 
                     // Im UI-Faden angelegt: Progress meldet in den Faden zurück, in dem es
@@ -473,6 +629,7 @@ namespace TestImage
                         }
 
                         IndexFortschritt = p.total > 0 ? 100.0 * p.done / p.total : 0;
+                        IndexVerlaufClip.Stand(p.done);
 
                         int restSek = 0;
                         if (p.done > 0 && p.total > 0)
@@ -483,18 +640,30 @@ namespace TestImage
 
                         string rest = FormatiereRestzeit(restSek);
                         IndexFortschrittText = rest.Length > 0
-                            ? $"{kopf} – Indexiere {p.done}/{p.total} – noch ~{rest}"
-                            : $"{kopf} – Indexiere {p.done}/{p.total}…";
+                            ? $"{kopf} – Bild {p.done}/{p.total} – noch ~{rest}"
+                            : $"{kopf} – Bild {p.done}/{p.total}…";
                     });
 
                     angefangen = aktuell;
                     try
                     {
-                        int anzahl = await _bildAnalyse.IndexiereOrdnerAsync(aktuell, fortschritt, token);
+                        int anzahl = await _bildAnalyse.IndexiereOrdnerAsync(aktuell, fortschritt, token, IndexVerlaufClip.Sammler);
 
                         // Vor der Abbruchprüfung: Was geschrieben ist, gehört ins Verzeichnis.
                         IndexOrdnerVerzeichnis.Merke(aktuell, anzahl);
                         token.ThrowIfCancellationRequested();
+
+                        berechnet += Math.Max(0, _bildAnalyse.LetzteVerarbeiteteBilder - _bildAnalyse.LetzteUebersprungene);
+
+                        // Der Lauf übergeht ein nicht lesbares Bild stillschweigend. Fehlen
+                        // welche, die Lücken gleich nachholen; Fertiges wird nicht neu gerechnet.
+                        if ((anzahl == 0 || _bildAnalyse.LetzteUebersprungene > 0)
+                            && await NochEinmalAsync(aktuell))
+                        {
+                            stapel.Push(aktuell);
+                            durchsucht--;
+                            continue;
+                        }
 
                         bearbeitet.Add(aktuell);
                         if (!neu)
@@ -502,7 +671,6 @@ namespace TestImage
                             nachgeführt++;
                         }
 
-                        berechnet += _bildAnalyse.LetzteVerarbeiteteBilder;
                         angefangen = null;
                     }
                     catch (OperationCanceledException)
@@ -511,9 +679,16 @@ namespace TestImage
                     }
                     catch (Exception ex)
                     {
+                        angefangen = null;
+                        if (await NochEinmalAsync(aktuell))
+                        {
+                            stapel.Push(aktuell);
+                            durchsucht--;
+                            continue;
+                        }
+
                         // Ein unlesbarer Ordner hält den Rest nicht auf.
                         fehler++;
-                        angefangen = null;
                         letzterFehler = $"„{Path.GetFileName(aktuell)}“: {ex.Message}";
                     }
                 }
@@ -522,21 +697,26 @@ namespace TestImage
                 //
                 // Darunter alle Ordner mit neuen oder geänderten Bildern aus Durchgang 1,
                 // und dazu, was ein früher abgebrochener Durchgang 2 liegen liess.
+                IndexVerlaufClip.Beende(abgebrochen: false);
                 if (haltungsAbgleich is not null && haltungsOrdner.Count > 0)
                 {
                     imHaltungsDurchgang = true;
                     var hUhr = System.Diagnostics.Stopwatch.StartNew();
+                    IndexVerlaufHaltung.Starte();
+                    wiederholt.Clear();
 
                     for (int i = 0; i < haltungsOrdner.Count; i++)
                     {
                         token.ThrowIfCancellationRequested();
 
                         string ordner = haltungsOrdner[i];
-                        string kopf = $"Körperhaltungen, Ordner {i + 1}/{haltungsOrdner.Count} „{Path.GetFileName(ordner)}“";
+                        string kopf = $"Körperhaltungen, Ordner {i + 1}/{haltungsOrdner.Count}";
                         int nr = i;
 
                         IndexFortschritt = 100.0 * nr / haltungsOrdner.Count;
                         IndexFortschrittText = $"{kopf} …";
+                        IndexLaufOrdner = $"„{OrdnerAnzeigename(ordner)}“";
+                        IndexVerlaufHaltung.NächsterAbschnitt();
 
                         // Hier ist die Gesamtzahl bekannt, also ein Balken und eine Restzeit
                         // über alle Ordner dieses Durchgangs.
@@ -550,6 +730,7 @@ namespace TestImage
                             double imOrdner = p.Gesamt > 0 ? (double)p.Fertig / p.Gesamt : 0;
                             double anteil = (nr + imOrdner) / haltungsOrdner.Count;
                             IndexFortschritt = 100.0 * anteil;
+                            IndexVerlaufHaltung.Stand(p.Fertig);
 
                             int restSek = anteil > 0.001
                                 ? (int)Math.Ceiling(hUhr.Elapsed.TotalSeconds * (1 - anteil) / anteil)
@@ -557,14 +738,32 @@ namespace TestImage
                             string rest = FormatiereRestzeit(restSek);
 
                             IndexFortschrittText = rest.Length > 0
-                                ? $"{kopf} – {p.Fertig}/{p.Gesamt} – insgesamt noch ~{rest}"
-                                : $"{kopf} – {p.Fertig}/{p.Gesamt}…";
+                                ? $"{kopf} – Bild {p.Fertig}/{p.Gesamt} – insgesamt noch ~{rest}"
+                                : $"{kopf} – Bild {p.Fertig}/{p.Gesamt}…";
                         });
 
                         try
                         {
-                            await Task.Run(() => haltungsAbgleich.BestimmeOrdner(ordner, hFortschritt, token), token);
+                            // Ein fehlender Ordner und ein nicht lesbares Bild werfen hier
+                            // nichts, deshalb danach nachsehen, ob etwas offen blieb.
+                            bool lücken = await Task.Run(() =>
+                            {
+                                haltungsAbgleich.BestimmeOrdner(ordner, hFortschritt, token, IndexVerlaufHaltung.Sammler);
+                                return !Laufwerkskunde.IstErreichbar(ordner)
+                                    || haltungsAbgleich.OrdnerMitLuecken([ordner], null, token).Count > 0;
+                            }, token);
                             token.ThrowIfCancellationRequested();
+
+                            // Das Warten zählt nicht für die Restzeit.
+                            hUhr.Stop();
+                            bool nochmal = lücken && await NochEinmalAsync(ordner);
+                            hUhr.Start();
+                            if (nochmal)
+                            {
+                                i--;
+                                continue;
+                            }
+
                             haltungFertig++;
                         }
                         catch (OperationCanceledException)
@@ -573,10 +772,25 @@ namespace TestImage
                         }
                         catch (Exception ex)
                         {
+                            hUhr.Stop();
+                            bool nochmal = await NochEinmalAsync(ordner);
+                            hUhr.Start();
+                            if (nochmal)
+                            {
+                                i--;
+                                continue;
+                            }
+
                             fehler++;
                             letzterFehler = $"„{Path.GetFileName(ordner)}“ (Körperhaltungen): {ex.Message}";
                         }
                     }
+
+                    IndexVerlaufHaltung.Beende(abgebrochen: false);
+                }
+                else if (haltungsAbgleich is not null)
+                {
+                    IndexVerlaufHaltung.NichtsZuTun();
                 }
 
                 IndexFortschritt = 100;
@@ -592,6 +806,13 @@ namespace TestImage
                     : fehler == 1
                         ? $" 1 Fehler – {letzterFehler}"
                         : $" {fehler} Fehler, zuletzt {letzterFehler}";
+
+                // Sonst wundert man sich über die lange Laufzeit und den Knick im Verlauf.
+                string aussetzerText = aussetzer == 0
+                    ? string.Empty
+                    : aussetzer == 1
+                        ? " Das Laufwerk war zwischendurch einmal weg."
+                        : $" Das Laufwerk war zwischendurch {aussetzer}-mal weg.";
 
                 if (bearbeitet.Count == 0 && haltungsOrdner.Count == 0 && fehler == 0)
                 {
@@ -624,7 +845,7 @@ namespace TestImage
                     ? string.Empty
                     : $" {string.Join(", ", teile)}, {berechnet} Bilder berechnet.";
 
-                IndexFortschrittText = $"Fertig:{clipText}{haltungText}{schonDaText}{fehlerText}";
+                IndexFortschrittText = $"Fertig:{clipText}{haltungText}{schonDaText}{aussetzerText}{fehlerText}";
 
                 if (_alleSuchTreffer.Count > 0)
                 {
@@ -657,6 +878,8 @@ namespace TestImage
             finally
             {
                 IndexOrdnerVerzeichnis.MerkeVorhandene(vorhanden);
+                BeendeIndexVerlauf(token.IsCancellationRequested);
+                IndexLaufOrdner = string.Empty;
                 IndexLaeuft = false;
                 AktualisiereIndexOrdner();
 
@@ -666,9 +889,34 @@ namespace TestImage
                     && bearbeitet.Contains(bildOrdner, StringComparer.OrdinalIgnoreCase))
                 {
                     PruefeAktuellerOrdnerIndiziert(erzwingen: true);
-                    AktualisiereFilterOptionen();
+                    await AktualisiereFilterOptionenAsync();
                 }
             }
+        }
+
+        /// <summary>
+        /// Wartet, falls das Laufwerk hinter <paramref name="ordner"/> weg ist, bis es unter
+        /// demselben Buchstaben zurück ist oder der Lauf abgebrochen wird. Eine USB-Platte
+        /// meldet sich nach einem Aussetzer meist von selbst wieder.
+        /// </summary>
+        /// <returns>True, wenn gewartet wurde; False, wenn das Laufwerk da ist.</returns>
+        private async Task<bool> WarteAufLaufwerkAsync(string ordner, CancellationToken token)
+        {
+            if (await Task.Run(() => Laufwerkskunde.IstErreichbar(ordner), token))
+            {
+                return false;
+            }
+
+            string laufwerk = (Path.GetPathRoot(ordner) ?? ordner).TrimEnd(Path.DirectorySeparatorChar);
+            IndexFortschrittText = $"Laufwerk {laufwerk} ist weg – es geht weiter, sobald es wieder da ist.";
+
+            do
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3), token);
+            }
+            while (!await Task.Run(() => Laufwerkskunde.IstErreichbar(ordner), token));
+
+            return true;
         }
 
         /// <summary>
@@ -728,13 +976,18 @@ namespace TestImage
         /// </param>
         /// <param name="HaltungenFehlend">Bilder ohne gültige Körperhaltung; 0 auch, wenn nicht geprüft wurde.</param>
         /// <param name="Unterordner">Nach Namen sortiert, in dieser Reihenfolge abzuarbeiten.</param>
-        private sealed record OrdnerBefund(bool HatIndex, int Abweichungen, int HaltungenFehlend, List<string> Unterordner);
+        /// <param name="Lesbar">False = beim Lesen gescheitert; die übrigen Angaben sind dann unvollständig.</param>
+        private sealed record OrdnerBefund(bool HatIndex, int Abweichungen, int HaltungenFehlend, List<string> Unterordner, bool Lesbar);
+
+        /// <summary>Letzter Teil des Pfads; bei einem ganzen Laufwerk (D:\) gibt es keinen, dann der Pfad.</summary>
+        private static string OrdnerAnzeigename(string ordner)
+            => Path.GetFileName(ordner) is { Length: > 0 } name ? name : ordner;
 
         /// <summary>
         /// Liest einen Ordner in einem einzigen Durchgang: Bilder mit Grösse und
         /// Änderungszeit, dazu die Unterordner. Liegt ein Index da, wird er gegen die Bilder
-        /// abgeglichen, ebenso die Körperhaltungen. Ein unzugänglicher Ordner liefert einfach
-        /// nichts — der Rest läuft weiter.
+        /// abgeglichen, ebenso die Körperhaltungen. Ein Ordner ohne Zugriffsrecht liefert
+        /// einfach nichts; scheitert das Lesen, ist der Befund nicht <c>Lesbar</c>.
         /// </summary>
         /// <param name="haltungen">Null = Körperhaltungen nicht abgleichen (Modelle fehlen).</param>
         private static OrdnerBefund PruefeOrdnerFuerIndex(string ordner, HaltungsService? haltungen, CancellationToken token)
@@ -744,6 +997,7 @@ namespace TestImage
             bool hatIndex = false;
             int abweichungen = 0;
             int haltungenFehlend = 0;
+            bool lesbar = true;
 
             try
             {
@@ -789,10 +1043,11 @@ namespace TestImage
             }
             catch
             {
-                // Zugriff verweigert o. ä. – diesen Zweig auslassen.
+                // Laufwerk weg, Lesefehler o. ä. – der Aufrufer entscheidet über einen zweiten Versuch.
+                lesbar = false;
             }
 
-            return new OrdnerBefund(hatIndex, abweichungen, haltungenFehlend, unterordner);
+            return new OrdnerBefund(hatIndex, abweichungen, haltungenFehlend, unterordner, lesbar);
         }
 
         #endregion

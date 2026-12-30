@@ -41,7 +41,7 @@ namespace TestImage
             PrüfungLäuft && !CommandExecuteKleinesBildGrossesBildLadenCommand.IsRunning;
 
         /// <summary>True, solange irgendein langlaufender Vorgang arbeitet.</summary>
-        public bool AufgabeLäuft => IndexLaeuft || PruefungOhneBildladen || WasserzeichenAufgabeLäuft;
+        public bool AufgabeLäuft => IndexLaeuft || PruefungOhneBildladen || WasserzeichenAufgabeLäuft || IsKopierenLäuft;
 
         /// <summary>
         /// Für das Taskleisten-Symbol: alles aus <see cref="AufgabeLäuft"/>, dazu die
@@ -148,7 +148,14 @@ namespace TestImage
 
                 // Eine Quelle für alle Prüfbefehle: Jede Prüfung meldet an
                 // PercentageValueVerschieben.
-                return PruefungOhneBildladen ? PercentageValueVerschieben : 0;
+                if (PruefungOhneBildladen)
+                {
+                    return PercentageValueVerschieben;
+                }
+
+                // Zuletzt: Das Kopieren liest nur und sperrt deshalb nichts. Startet
+                // daneben ein anderer Vorgang, zeigt die Leiste solange den.
+                return IsKopierenLäuft ? KopierFortschritt : 0;
             }
         }
 
@@ -170,7 +177,11 @@ namespace TestImage
             {
                 if (IndexLaeuft)
                 {
-                    return IndexFortschrittText;
+                    // Einzeilig und abgeschnitten: Der Ordner steht hinten, damit ein langer
+                    // Name die Restzeit nicht verdrängt.
+                    return IndexLaufOrdner.Length > 0
+                        ? $"{IndexFortschrittText} – {IndexLaufOrdner}"
+                        : IndexFortschrittText;
                 }
 
                 if (WasserzeichenAufgabeLäuft)
@@ -189,7 +200,7 @@ namespace TestImage
                         : $"Prüfe Bilder … {AufgabeFortschritt:F0} %";
                 }
 
-                return string.Empty;
+                return IsKopierenLäuft ? KopierText : string.Empty;
             }
         }
 
@@ -267,6 +278,13 @@ namespace TestImage
                 return CommandExecuteDoppelteAblegenCancelCommand;
             }
 
+            // Zuletzt, in derselben Rangfolge wie Text und Balken: Abgebrochen wird, was
+            // die Leiste gerade zeigt.
+            if (CommandExecuteAlleBilderKopierenNachCommand.IsRunning)
+            {
+                return CommandExecuteAlleBilderKopierenNachCancelCommand;
+            }
+
             return null;
         }
 
@@ -340,6 +358,7 @@ namespace TestImage
         }
         partial void OnIndexFortschrittChanged(double value) => MeldeAufgabeGeaendert();
         partial void OnIndexFortschrittTextChanged(string value) => MeldeAufgabeGeaendert();
+        partial void OnIndexLaufOrdnerChanged(string value) => MeldeAufgabeGeaendert();
         partial void OnPercentageValueVerschiebenChanged(double value) => MeldeAufgabeGeaendert();
         partial void OnWasserzeichenAufgabeLäuftChanged(bool value)
         {

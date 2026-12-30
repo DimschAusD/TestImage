@@ -64,6 +64,21 @@ namespace TestImage.Bildersuche
             return Bekannte.GetOrAdd(wurzel, Ermittle);
         }
 
+        /// <summary>
+        /// Gemerkte Auskünfte verwerfen. Nach dem Anstecken eines Laufwerks nötig: Hinter
+        /// demselben Buchstaben kann ein anderes Gerät liegen, und wurde in der Zwischenzeit
+        /// gefragt, stünde dort dauerhaft „unbekannt".
+        /// </summary>
+        internal static void Vergiss() => Bekannte.Clear();
+
+        /// <summary>
+        /// Ist das Laufwerk (oder die Netzfreigabe) hinter einem Pfad erreichbar? Ob es den
+        /// Ordner selbst gibt, ist damit nicht gesagt. Nur im Hintergrund zu rufen, eine
+        /// getrennte Netzfreigabe antwortet erst nach Sekunden.
+        /// </summary>
+        internal static bool IstErreichbar(string pfad)
+            => Path.GetPathRoot(pfad) is not { Length: > 0 } wurzel || Directory.Exists(wurzel);
+
         private static Speichergeraet Ermittle(string wurzel)
         {
             // Netzfreigabe: Der Lesekopf der Gegenstelle ist nicht zu erreichen und wäre

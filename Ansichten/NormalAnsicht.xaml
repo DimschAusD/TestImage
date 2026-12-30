@@ -977,8 +977,9 @@
             </ListBox.Style>
 
             <!--
-                Kontextmenü. Gilt der Miniatur unter der Maus, nicht dem angezeigten Bild —
-                wie in der Vollbildansicht, siehe RechtsklickOhneAuswahl.
+                Kontextmenü. „Im Explorer zeigen" gilt der Miniatur unter der Maus, nicht dem
+                angezeigten Bild — wie in der Vollbildansicht, siehe RechtsklickOhneAuswahl.
+                Unter dem Strich steht, was der ganzen Leiste gilt.
             -->
             <ListBox.ContextMenu>
                 <ContextMenu x:Name="CTM_MiniaturBilder">
@@ -986,7 +987,34 @@
                         x:Name="MNI_MiniaturExplorerÖffnen"
                         Command="{Binding CommandExecuteDateiImExplorerÖffnenCommand}"
                         CommandParameter="{Binding Tag, RelativeSource={RelativeSource AncestorType={x:Type ContextMenu}}}"
-                        Header="Explorer öffnen" />
+                        Header="Im Explorer öffnen">
+                        <MenuItem.Icon>
+                            <TextBlock
+                                x:Name="IC_MiniaturExplorerÖffnen"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                FontFamily="Segoe MDL2 Assets"
+                                FontSize="15"
+                                Text="&#xEC50;" />
+                        </MenuItem.Icon>
+                    </MenuItem>
+                    <Separator x:Name="SEP_MiniaturAlle" />
+                    <MenuItem
+                        x:Name="MNI_MiniaturAlleKopierenNach"
+                        Command="{Binding CommandExecuteAlleBilderKopierenNachCommand}"
+                        Header="Alle kopieren nach …"
+                        ToolTip="Kopiert alle Bilder der Leiste in einen Ordner – bei gesetztem Filter nur die angezeigten. Die Originale bleiben, wo sie sind.">
+                        <MenuItem.Icon>
+                            <!--  CopyTo: Blätter im Ordner, Gegenstück zu E8DE (in Ordner verschieben)  -->
+                            <TextBlock
+                                x:Name="IC_MiniaturAlleKopierenNach"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                FontFamily="Segoe MDL2 Assets"
+                                FontSize="15"
+                                Text="&#xF413;" />
+                        </MenuItem.Icon>
+                    </MenuItem>
                 </ContextMenu>
             </ListBox.ContextMenu>
 
@@ -2385,7 +2413,7 @@
                 
                 Dass hier immer nur ein Vorgang stehen kann, sichern die CanExecute-
                 Sperren der schweren Befehle — sonst liefe einer davon unsichtbar weiter.
-
+                
                 Feste Breite, damit die Karte nicht mit jeder Zahl zuckt. 380 reicht für
                 die längste Laufmeldung „Prüfe auf bekannte Wasserzeichen 12345/16789 –
                 noch ~17 min 42 s" (gemessen 334 in Segoe UI 11) samt Innenabstand und

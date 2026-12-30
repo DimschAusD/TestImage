@@ -18,21 +18,28 @@ namespace TestImage.Bildersuche
     {
         /// <summary>Gefundene Hinweise, leer wenn die Datei metadatenfrei ist.</summary>
         internal static IReadOnlyList<string> Pruefe(string pfad)
+            => Pruefe(() => File.OpenRead(pfad));
+
+        /// <summary>Wie <see cref="Pruefe(string)"/>, aus der schon gelesenen Datei.</summary>
+        internal static IReadOnlyList<string> Pruefe(byte[] daten)
+            => Pruefe(() => new MemoryStream(daten, writable: false));
+
+        private static IReadOnlyList<string> Pruefe(Func<Stream> oeffne)
         {
             var hinweise = new List<string>();
 
-            LiesBitmapMetadaten(pfad, hinweise);
-            SucheC2paSegment(pfad, hinweise);
+            LiesBitmapMetadaten(oeffne, hinweise);
+            SucheC2paSegment(oeffne, hinweise);
 
             return hinweise;
         }
 
         /// <summary>EXIF- und XMP-Felder über die WPF-Bilddekoder auslesen.</summary>
-        private static void LiesBitmapMetadaten(string pfad, List<string> hinweise)
+        private static void LiesBitmapMetadaten(Func<Stream> oeffne, List<string> hinweise)
         {
             try
             {
-                using var fs = File.OpenRead(pfad);
+                using var fs = oeffne();
                 var frames = BitmapFrame.Create(
                     fs, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.None);
 
@@ -40,16 +47,16 @@ namespace TestImage.Bildersuche
                     return;
 
                 if (HatText(() => meta.Author?.FirstOrDefault()))
-                    hinweise.Add("Autor: " + Kuerze(meta.Author!.First()));
+                    hinweise.Add("Autor: " + Lesbar(meta.Author!.First()));
 
                 if (HatText(() => meta.Copyright))
-                    hinweise.Add("Copyright: " + Kuerze(meta.Copyright!));
+                    hinweise.Add("Copyright: " + Lesbar(meta.Copyright!));
 
                 if (HatText(() => meta.ApplicationName))
-                    hinweise.Add("Software: " + Kuerze(meta.ApplicationName!));
+                    hinweise.Add("Software: " + Lesbar(meta.ApplicationName!));
 
                 if (HatText(() => meta.Title))
-                    hinweise.Add("Titel: " + Kuerze(meta.Title!));
+                    hinweise.Add("Titel: " + Lesbar(meta.Title!));
 
                 if (HatText(() => meta.Comment))
                     hinweise.Add(BeschreibeKommentar(meta.Comment!));
@@ -72,11 +79,11 @@ namespace TestImage.Bildersuche
         /// C2PA („Content Credentials") liegt als JUMBF-Container im APP11-Segment.
         /// Das erkennen die WPF-Dekoder nicht, deshalb der direkte Blick in die Segmente.
         /// </summary>
-        private static void SucheC2paSegment(string pfad, List<string> hinweise)
+        private static void SucheC2paSegment(Func<Stream> oeffne, List<string> hinweise)
         {
             try
             {
-                using var fs = File.OpenRead(pfad);
+                using var fs = oeffne();
 
                 // Nur der Kopfbereich ist interessant; C2PA steht vor den Bilddaten.
                 int laenge = (int)Math.Min(fs.Length, 512 * 1024);
@@ -272,10 +279,11 @@ namespace TestImage.Bildersuche
         /// </summary>
         private static string BeschreibeKommentar(string wert)
         {
+            wert = MetadatenKlartext.BytesRichten(wert);
             string erzeuger = ErkenneErzeuger(wert);
 
             if (erzeuger.Length == 0)
-                return "Kommentar: " + Kuerze(wert);
+                return "Kommentar: " + Lesbar(wert);
 
             string modell = LiesModell(wert);
 
@@ -292,6 +300,11 @@ namespace TestImage.Bildersuche
         {
             if (wert.Contains("sui_image_params", StringComparison.OrdinalIgnoreCase))
                 return "SwarmUI";
+
+            // Vor ComfyUI: Civitai schreibt dessen Aufbau, erkennbar an den eigenen Kennungen.
+            if (wert.Contains("\"resource-stack\"", StringComparison.OrdinalIgnoreCase)
+                || wert.Contains(":civitai:", StringComparison.OrdinalIgnoreCase))
+                return "Civitai";
 
             if (wert.Contains("\"class_type\"", StringComparison.OrdinalIgnoreCase)
                 || wert.Contains("\"workflow\"", StringComparison.OrdinalIgnoreCase))
@@ -339,6 +352,39 @@ namespace TestImage.Bildersuche
             }
 
             return string.Empty;
+        }
+
+        /// <summary>Der übersetzte Wert, sonst der Wert selbst, beides gekürzt.</summary>
+        private static string Lesbar(string wert)
+        {
+            wert = MetadatenKlartext.BytesRichten(wert);
+            return MetadatenKlartext.Deute(wert) is { } klartext ? Kuerze(klartext, 90) : Kuerze(wert);
+        }
+
+        /// <summary>
+        /// Übersetzt einen gespeicherten Hinweis nachträglich, damit ältere Befunde lesbar
+        /// werden, ohne dass alle Bilder neu geprüft werden müssen. Gibt es nichts zu
+        /// übersetzen, kommt er unverändert zurück.
+        /// </summary>
+        internal static string UebersetzeHinweis(string hinweis)
+        {
+            int trenner = hinweis.IndexOf(": ", StringComparison.Ordinal);
+            if (trenner <= 0)
+                return hinweis;
+
+            string feld = hinweis[..trenner];
+            string wert = hinweis[(trenner + 2)..];
+            string gerichtet = MetadatenKlartext.BytesRichten(wert);
+
+            if (feld == "Kommentar" && ErkenneErzeuger(gerichtet).Length > 0)
+                return BeschreibeKommentar(gerichtet);
+
+            if (feld is not ("Autor" or "Copyright" or "Software" or "Titel" or "Kommentar"))
+                return hinweis;
+
+            return gerichtet != wert || MetadatenKlartext.Deute(wert) is not null
+                ? $"{feld}: {Lesbar(wert)}"
+                : hinweis;
         }
 
         /// <summary>

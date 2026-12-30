@@ -1,7 +1,9 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace TestImage
 {
@@ -52,10 +54,10 @@ namespace TestImage
                 return;
 
             // Alte Anmeldungen lösen, damit ein erneutes Setzen nicht doppelt registriert.
-            element.DragEnter -= BeimZiehenUeber;
-            element.DragOver -= BeimZiehenUeber;
-            element.DragLeave -= BeimVerlassen;
-            element.Drop -= BeimAblegen;
+            element.PreviewDragEnter -= BeimZiehenUeber;
+            element.PreviewDragOver -= BeimZiehenUeber;
+            element.PreviewDragLeave -= BeimVerlassen;
+            element.PreviewDrop -= BeimAblegen;
 
             if (e.NewValue is null)
             {
@@ -63,11 +65,13 @@ namespace TestImage
                 return;
             }
 
+            // Preview: Ein Textfeld in der Fläche käme sonst zuerst an die Reihe und
+            // lehnte Dateien ab — mitten in der Ablagezeile bliebe ein totes Stück.
             element.AllowDrop = true;
-            element.DragEnter += BeimZiehenUeber;
-            element.DragOver += BeimZiehenUeber;
-            element.DragLeave += BeimVerlassen;
-            element.Drop += BeimAblegen;
+            element.PreviewDragEnter += BeimZiehenUeber;
+            element.PreviewDragOver += BeimZiehenUeber;
+            element.PreviewDragLeave += BeimVerlassen;
+            element.PreviewDrop += BeimAblegen;
         }
 
         private static void BeimZiehenUeber(object sender, DragEventArgs e)
@@ -116,6 +120,153 @@ namespace TestImage
                 command.Execute(ordner);
             System.Diagnostics.Debug.WriteLine($"[Dubletten-Drop] Ablegen bis zum ersten await (UI-Faden): {mess.ElapsedMilliseconds} ms");
         }
+
+        #region Zug über einer grösseren Fläche
+
+        /// <summary>
+        /// Meldet, dass ein Ordner über der Fläche schwebt: Parameter <c>true</c>, sobald er
+        /// sie erreicht, <c>false</c>, wenn er sie verlassen hat, abgebrochen oder abgelegt
+        /// wurde. Damit kann eine Ansicht eingeklappte Ablagezeilen rechtzeitig zeigen.
+        ///
+        /// Die Fläche selbst nimmt nichts an — abgelegt wird nur auf Elementen mit
+        /// <see cref="CommandProperty"/> darin.
+        /// </summary>
+        public static readonly DependencyProperty ZugCommandProperty =
+            DependencyProperty.RegisterAttached(
+                "ZugCommand",
+                typeof(ICommand),
+                typeof(OrdnerDropHelper),
+                new PropertyMetadata(null, AufZugCommandGeaendert));
+
+        public static ICommand? GetZugCommand(DependencyObject d) => (ICommand?)d.GetValue(ZugCommandProperty);
+
+        public static void SetZugCommand(DependencyObject d, ICommand? wert) => d.SetValue(ZugCommandProperty, wert);
+
+        /// <summary>Fläche, über der gerade ein Ordner schwebt. Es gibt immer nur einen Zug.</summary>
+        private static UIElement? _zugFläche;
+
+        private static DispatcherTimer? _zugWächter;
+
+        /// <summary>Wie oft der Wächter den Zug hintereinander nicht mehr gesehen hat.</summary>
+        private static int _zugVermisst;
+
+        private static void AufZugCommandGeaendert(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is not UIElement element)
+                return;
+
+            element.PreviewDragEnter -= BeimZugÜberFläche;
+            element.DragEnter -= BeimZugNebenZiel;
+            element.DragOver -= BeimZugNebenZiel;
+
+            if (e.NewValue is null)
+            {
+                element.AllowDrop = false;
+                return;
+            }
+
+            element.AllowDrop = true;
+            element.PreviewDragEnter += BeimZugÜberFläche;
+            element.DragEnter += BeimZugNebenZiel;
+            element.DragOver += BeimZugNebenZiel;
+        }
+
+        private static void BeimZugÜberFläche(object sender, DragEventArgs e)
+        {
+            if (_zugFläche is not null || sender is not UIElement fläche)
+                return;
+
+            if (HoleOrdnerGemerkt(e) is null || GetZugCommand(fläche) is not { } command || !command.CanExecute(true))
+                return;
+
+            _zugFläche = fläche;
+            _zugVermisst = 0;
+
+            if (_zugWächter is null)
+            {
+                _zugWächter = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+                _zugWächter.Tick += (_, _) => PrüfeZug();
+            }
+
+            _zugWächter.Start();
+            command.Execute(true);
+        }
+
+        /// <summary>Neben den Ablagezeilen: Verbotszeichen statt eines Zeigers, der eine Ablage verspricht.</summary>
+        private static void BeimZugNebenZiel(object sender, DragEventArgs e)
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        /// <summary>
+        /// Stellt das Ende des Zugs an Maustaste und Zeigerposition fest. DragLeave taugt
+        /// dafür nicht: Es feuert auch bei jedem Wechsel zwischen zwei Elementen innerhalb
+        /// der Fläche, und über Elementen mit AllowDrop="False" bleiben die Ereignisse aus.
+        ///
+        /// Erst der zweite Blick ohne Zug zählt. Zwischen dem Loslassen der Taste und dem
+        /// Drop liegt ein Augenblick, in dem die Ablagezeile noch dastehen muss.
+        /// </summary>
+        private static void PrüfeZug()
+        {
+            if (_zugFläche is not { } fläche)
+            {
+                _zugWächter?.Stop();
+                return;
+            }
+
+            if (IstMaustasteGedrückt() && IstZeigerÜber(fläche))
+            {
+                _zugVermisst = 0;
+                return;
+            }
+
+            if (++_zugVermisst < 2)
+                return;
+
+            _zugWächter?.Stop();
+            _zugFläche = null;
+            _geprüfteDaten = null;
+            _geprüfterOrdner = null;
+
+            if (GetZugCommand(fläche) is { } command && command.CanExecute(false))
+                command.Execute(false);
+        }
+
+        private static bool IstZeigerÜber(UIElement fläche)
+        {
+            if (!fläche.IsVisible || PresentationSource.FromVisual(fläche) is null || !GetCursorPos(out var zeiger))
+                return false;
+
+            Point punkt = fläche.PointFromScreen(new Point(zeiger.X, zeiger.Y));
+            return new Rect(fläche.RenderSize).Contains(punkt);
+        }
+
+        /// <summary>
+        /// Über Windows statt <see cref="Mouse"/>: Der Zug gehört dem Explorer, WPF bekommt
+        /// währenddessen keine Mausereignisse. Rechts zählt mit, damit lässt sich auch ziehen.
+        /// </summary>
+        internal static bool IstMaustasteGedrückt()
+            => GetAsyncKeyState(VK_LBUTTON) < 0 || GetAsyncKeyState(VK_RBUTTON) < 0;
+
+        private const int VK_LBUTTON = 0x01;
+        private const int VK_RBUTTON = 0x02;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT
+        {
+            public int X;
+            public int Y;
+        }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetCursorPos(out POINT punkt);
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int taste);
+
+        #endregion
 
         /// <summary>Daten des laufenden Zugs und der Ordner, der dafür ermittelt wurde.</summary>
         private static IDataObject? _geprüfteDaten;

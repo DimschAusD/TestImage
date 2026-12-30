@@ -547,7 +547,7 @@ namespace TestImage
         /// <b>Warum.</b> Von Haus aus wählt eine ListBox beim Rechtsklick das Element aus.
         /// In der Miniaturleiste heisst Auswählen aber Hinspringen: Das grosse Bild wechselt,
         /// und die Leiste rollt das neue Bild in die Mitte — unter der Maus liegt danach
-        /// eine andere Miniatur als die angeklickte. Welches Bild „Explorer öffnen" dann
+        /// eine andere Miniatur als die angeklickte. Welches Bild „Im Explorer zeigen" dann
         /// zeigte, war eine Überraschung. Jetzt bleibt alles stehen, und das Menü bekommt
         /// die angeklickte Miniatur als <c>ContextMenu.Tag</c> mit; die Menüeinträge reichen
         /// sie als CommandParameter weiter.

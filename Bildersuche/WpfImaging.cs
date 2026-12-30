@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using ImageMatching.Core;
@@ -27,6 +28,19 @@ namespace TestImage.Bildersuche
             try
             {
                 using FileStream strom = File.OpenRead(path);
+                return LiesAbmessungen(strom);
+            }
+            catch (Exception)
+            {
+                return (0, 0);
+            }
+        }
+
+        /// <summary>Wie <see cref="LiesAbmessungen(string)"/>, aus einem offenen Strom.</summary>
+        private static (int Breite, int Hoehe) LiesAbmessungen(Stream strom)
+        {
+            try
+            {
                 BitmapDecoder decoder = BitmapDecoder.Create(
                     strom,
                     BitmapCreateOptions.DelayCreation,
@@ -54,9 +68,9 @@ namespace TestImage.Bildersuche
         /// Nur die längere Kante wird begrenzt, damit das Seitenverhältnis bleibt, und
         /// nur nach unten: Ein bereits kleines Bild darf der Decoder nicht aufblasen.
         /// </summary>
-        private static void SetzeZielgroesse(BitmapImage bmp, string path, int maxSize)
+        private static void SetzeZielgroesse(BitmapImage bmp, (int Breite, int Hoehe) masse, int maxSize)
         {
-            (int breite, int hoehe) = LiesAbmessungen(path);
+            (int breite, int hoehe) = masse;
 
             if (breite <= 0 || hoehe <= 0 || Math.Max(breite, hoehe) <= maxSize)
             {
@@ -80,7 +94,7 @@ namespace TestImage.Bildersuche
             bmp.BeginInit();
             bmp.CacheOption = BitmapCacheOption.OnLoad; // Datei nicht gesperrt halten
             bmp.UriSource = new Uri(path);
-            SetzeZielgroesse(bmp, path, maxSize);
+            SetzeZielgroesse(bmp, LiesAbmessungen(path), maxSize);
             bmp.EndInit();
             bmp.Freeze();
             return ToGray(bmp, maxSize);
@@ -120,7 +134,62 @@ namespace TestImage.Bildersuche
             bmp.BeginInit();
             bmp.CacheOption = BitmapCacheOption.OnLoad;
             bmp.UriSource = new Uri(path);
-            SetzeZielgroesse(bmp, path, maxSize);
+            SetzeZielgroesse(bmp, LiesAbmessungen(path), maxSize);
+            bmp.EndInit();
+            bmp.Freeze();
+            return ToRgb(bmp, maxSize);
+        }
+
+        /// <summary>Lässt bei <see cref="LiesNacheinander"/> nur einen Faden an die Platte.</summary>
+        private static readonly object _leseSperre = new();
+
+        /// <summary>
+        /// Liest eine Datei am Stück, für Läufe, die viele Bilder auf mehreren Fäden laden:
+        /// Es liest immer nur ein Faden. Ausgepackt wird beim Aufrufer, also ausserhalb der
+        /// Sperre und weiter auf allen Kernen.
+        ///
+        /// Lesen mehrere Fäden zugleich, springt der Lesekopf einer Drehplatte zwischen
+        /// ihren Dateien hin und her. Gemessen an einer USB-Platte: 3 Bilder/s bei 16
+        /// gleichzeitig, kaum 2,5 bei zweien, 9 bis 12 bei einem. Eine SSD liefert auch einem
+        /// einzelnen Leser mehr, als das Netz verarbeitet.
+        ///
+        /// Nicht für ein einzelnes Bild auf Klick: Es stünde hinter allen wartenden Fäden
+        /// des Laufs an.
+        /// </summary>
+        internal static byte[] LiesNacheinander(string path, CancellationToken abbruch)
+        {
+            // Vor der Sperre, nicht darin: siehe KlickVorfahrt.Warte.
+            KlickVorfahrt.Warte(abbruch);
+
+            lock (_leseSperre)
+            {
+                // Erst hier geprüft: Beim Abbruch stehen meist mehrere Fäden an der Sperre,
+                // und keiner davon soll seine Datei noch lesen.
+                abbruch.ThrowIfCancellationRequested();
+                return File.ReadAllBytes(path);
+            }
+        }
+
+        /// <summary>Wie <see cref="LoadRgb"/>, gelesen über <see cref="LiesNacheinander"/>.</summary>
+        /// <param name="mass">Abmessung vor dem Verkleinern und Dateigrösse, für den Verlauf beim Indexieren.</param>
+        public static RgbImage LoadRgbNacheinander(string path, int maxSize, CancellationToken abbruch, out Dateimass mass)
+        {
+            byte[] daten = LiesNacheinander(path, abbruch);
+
+            (int Breite, int Hoehe) masse;
+            using (var kopf = new MemoryStream(daten))
+            {
+                masse = LiesAbmessungen(kopf);
+            }
+
+            mass = new Dateimass((long)masse.Breite * masse.Hoehe, daten.Length);
+
+            using var strom = new MemoryStream(daten);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.StreamSource = strom;
+            SetzeZielgroesse(bmp, masse, maxSize);
             bmp.EndInit();
             bmp.Freeze();
             return ToRgb(bmp, maxSize);

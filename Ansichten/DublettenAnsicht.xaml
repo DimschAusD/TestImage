@@ -7,11 +7,16 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:local="clr-namespace:TestImage"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    d:DesignHeight="920"
+    d:DesignHeight="1790"
     d:DesignWidth="900"
     mc:Ignorable="d">
 
     <UserControl.Resources>
+
+        <!--  Schritt 1, Kopieren vom Handy: Balken, Verlauf und Überschrift. Schritt 2 bleibt schiefergrau.  -->
+        <SolidColorBrush x:Key="FarbeKopieren" Color="#FFB08948" />
+        <!--  Löschverlauf: gedämpftes Rot, verwandt mit ButtonLöschen  -->
+        <SolidColorBrush x:Key="FarbeLoeschen" Color="#FFB86B6B" />
 
         <!--  Modern, hell, neutral — kein Blau.  -->
         <Style x:Key="ButtonBasis" TargetType="Button">
@@ -137,6 +142,27 @@
         </Style>
 
         <!--
+            Symbol zwischen Haken und Beschriftung der vier Optionen.
+
+            Quadrat und Text liegen von selbst auf einer Mittellinie, die Zeichen aus
+            Segoe MDL2 Assets sitzen aber zu hoch in ihrer Zeile. Der Versatz nach unten
+            gleicht das für alle verwendeten Zeichen aus; der negative untere Rand hebt
+            ihn auf, damit die Zeile nicht höher wird. 0,5 und nicht 1: Bei 125 %
+            Skalierung rundet beides auf einen Bildpunkt, bei 150 % sässen die Symbole
+            mit 1 zu tief. Feste Breite, damit die
+            Beschriftungen unabhängig vom Symbol an derselben Stelle beginnen.
+        -->
+        <Style x:Key="OptionsSymbol" TargetType="TextBlock">
+            <Setter Property="Width" Value="16" />
+            <Setter Property="Margin" Value="0,0.5,6,-0.5" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Foreground" Value="#FF64748B" />
+        </Style>
+
+        <!--
             Eine Hälfte des Umschalters Löschliste | Übersicht. Gewählt = hellgrau
             gefüllt und halbfett, sonst weiss — dieselbe Sprache wie Primär- und
             Sekundärknopf, kein Blau. Die Mindestbreite hält die Hälften still, wenn
@@ -181,7 +207,14 @@
     </UserControl.Resources>
 
     <!--  Byte-Dubletten-Ansicht: aus dem Dubletten-Ordner löschen, Referenzbestand behalten.  -->
-    <Grid x:Name="GRD_DublettenWurzel" Background="#FFF6F7F9">
+    <!--
+        ZugCommand: Schwebt ein Ordner irgendwo über der Ansicht, klappt die Ordner-Karte
+        auf, damit ihre beiden Ablagezeilen zu erreichen sind. Ohne Ablage geht sie wieder zu.
+    -->
+    <Grid
+        x:Name="GRD_DublettenWurzel"
+        local:OrdnerDropHelper.ZugCommand="{Binding CommandExecuteOrdnerKarteBeimZiehenCommand}"
+        Background="#FFF6F7F9">
         <Grid.RowDefinitions>
             <RowDefinition x:Name="ROW_Kopf" Height="Auto" />
             <RowDefinition x:Name="ROW_Ordner" Height="Auto" />
@@ -195,6 +228,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="COL_KopfText" Width="*" />
                 <ColumnDefinition x:Name="COL_KopfIndikatoren" Width="Auto" />
+                <ColumnDefinition x:Name="COL_KopfPrüfsummen" Width="Auto" />
                 <ColumnDefinition x:Name="COL_KopfZurück" Width="Auto" />
             </Grid.ColumnDefinitions>
 
@@ -205,10 +239,18 @@
                     FontWeight="SemiBold"
                     Foreground="#FF111827"
                     Text="Byte-Duplikate aufräumen" />
-                <TextBlock
-                    x:Name="TXT_KopfUntertitel"
-                    Style="{StaticResource KartenUntertitel}"
-                    Text="Sucht im Dubletten-Ordner alle Dateien, die byte-identisch auch im Referenzbestand liegen. Gelöscht wird erst nach Auswahl und Rückfrage – und nur in den Papierkorb. Der Referenzbestand bleibt unangetastet." />
+                <TextBlock x:Name="TXT_KopfUntertitel">
+                    <TextBlock.Style>
+                        <Style BasedOn="{StaticResource KartenUntertitel}" TargetType="TextBlock">
+                            <Setter Property="Text" Value="Sucht im Dubletten-Ordner alle Dateien, die byte-identisch auch im Referenzbestand liegen. Gelöscht wird erst nach Auswahl und Rückfrage. Der Referenzbestand bleibt unangetastet." />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IstDublettenOrdnerHandy}" Value="True">
+                                    <Setter Property="Text" Value="Sucht im Handy-Ordner alle Dateien, die byte-identisch auch im Referenzbestand liegen. Gelöscht wird erst nach Auswahl und Rückfrage – auf dem Handy endgültig, mit Kopie im Papierkorb des PCs. Der Referenzbestand bleibt unangetastet." />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </StackPanel>
 
             <!--
@@ -221,9 +263,20 @@
                 Margin="12,0,10,0"
                 VerticalAlignment="Top" />
 
+            <!--  Öffnet ein eigenes Fenster (PrüfsummenFenster), die Dublettensuche bleibt unberührt.  -->
+            <Button
+                x:Name="BTN_Prüfsummen"
+                Grid.Column="2"
+                Margin="0,0,8,0"
+                VerticalAlignment="Top"
+                Command="{Binding CommandExecutePrüfsummenÖffnenCommand}"
+                Content="Prüfsummen …"
+                Style="{StaticResource ButtonSekundär}"
+                ToolTip="Prüfen, ob Dateien noch heil sind" />
+
             <Button
                 x:Name="BTN_DublettenZurueck"
-                Grid.Column="2"
+                Grid.Column="3"
                 VerticalAlignment="Top"
                 Command="{Binding CommandExecuteDublettenAnsichtSchliessenCommand}"
                 Style="{StaticResource ButtonSekundär}"
@@ -280,7 +333,7 @@
                             <Setter Property="ToolTip" Value="Ordner-Karte einklappen" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsOrdnerKarteEingeklappt}" Value="True">
-                                    <Setter Property="ToolTip" Value="Ordner-Karte aufklappen" />
+                                    <Setter Property="ToolTip" Value="Ordner-Karte aufklappen – geht auch von selbst auf, sobald eine Datei oder ein Ordner hierher gezogen wird" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
@@ -335,6 +388,10 @@
                                             <DataTrigger Binding="{Binding DublettenOrdner}" Value="">
                                                 <Setter Property="Text" Value="nicht gewählt" />
                                             </DataTrigger>
+                                            <!--  Handy: der Ordner auf dem Handy, nicht der Spiegel auf dem PC  -->
+                                            <DataTrigger Binding="{Binding IstDublettenOrdnerHandy}" Value="True">
+                                                <Setter Property="Text" Value="{Binding DublettenHandyAnzeige, Mode=OneWay}" />
+                                            </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </Run.Style>
@@ -368,7 +425,7 @@
                             VerticalAlignment="Center"
                             d:Visibility="Visible"
                             Command="{Binding CommandExecuteLeerenDublettenOrdnerLoeschenCommand}"
-                            ToolTip="Der Dubletten-Ordner enthält keine Datei mehr – leere Hülle samt leerer Unterordner in den Papierkorb verschieben">
+                            ToolTip="Der Dubletten-Ordner enthält keine Datei mehr – leere Hülle samt leerer Unterordner entfernen">
                             <Button.Style>
                                 <Style BasedOn="{StaticResource ButtonLöschen}" TargetType="Button">
                                     <Setter Property="Visibility" Value="Collapsed" />
@@ -458,6 +515,11 @@
                             <ColumnDefinition x:Name="COL_DublettenFeld" Width="*" />
                             <ColumnDefinition x:Name="COL_DublettenButton" Width="Auto" />
                         </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition x:Name="ROW_DublettenPfad" Height="Auto" />
+                            <RowDefinition x:Name="ROW_DublettenHandy" Height="Auto" />
+                            <RowDefinition x:Name="ROW_HandyKopien" Height="Auto" />
+                        </Grid.RowDefinitions>
 
                         <StackPanel
                             x:Name="STP_DublettenLabel"
@@ -507,17 +569,137 @@
                             Grid.Column="1"
                             Margin="8,0,8,0"
                             d:Text="C:\Bilder\Sammlung"
-                            AllowDrop="False"
                             Style="{StaticResource PfadFeld}"
-                            Text="{Binding DublettenOrdner, UpdateSourceTrigger=PropertyChanged}"
-                            ToolTip="Pfad lässt sich tippen, einfügen oder löschen" />
+                            Text="{Binding DublettenOrdner, UpdateSourceTrigger=PropertyChanged}">
+                            <!--  Voller Pfad, weil PKA_DublettenOrdner ihn im Feld kürzt  -->
+                            <TextBox.ToolTip>
+                                <StackPanel x:Name="STP_DublettenOrdnerTooltip" MaxWidth="700">
+                                    <TextBlock
+                                        x:Name="TXT_DublettenOrdnerVoll"
+                                        Margin="0,0,0,3"
+                                        FontWeight="SemiBold"
+                                        TextWrapping="Wrap">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="{Binding DublettenOrdner, Mode=OneWay}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding DublettenOrdner}" Value="">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock x:Name="TXT_DublettenOrdnerBedienhinweis" Text="Pfad lässt sich tippen, einfügen oder löschen" />
+                                </StackPanel>
+                            </TextBox.ToolTip>
+                        </TextBox>
+
+                        <!--  Kürzt einen zu langen Pfad in der Mitte, solange das Feld keinen Fokus hat. Gleicher Margin wie das Feld.  -->
+                        <ansichten:PfadKurzanzeige
+                            x:Name="PKA_DublettenOrdner"
+                            Grid.Column="1"
+                            Height="28"
+                            Margin="8,0,8,0"
+                            Feld="{Binding ElementName=TXB_DublettenOrdner}" />
 
                         <Button
                             x:Name="BTN_DublettenOrdnerWaehlen"
                             Grid.Column="2"
                             Command="{Binding CommandExecuteDublettenOrdnerWaehlenCommand}"
                             Content="Wählen …"
-                            Style="{StaticResource ButtonBasis}" />
+                            Style="{StaticResource ButtonBasis}"
+                            ToolTip="Ordner wählen, aus dem gelöscht wird.&#10;Geht auch auf einem per USB angeschlossenen Handy: im Dialog links „Dieser PC“, dann das Handy (am Handy „Dateiübertragung“ wählen)." />
+
+                        <!--
+                            Handy als Dubletten-Ordner: Im Pfadfeld steht der Spiegel auf dem PC,
+                            gelöscht wird aber auf dem Handy. Diese Zeile sagt das, bevor jemand
+                            auf „Löschen“ drückt.
+                        -->
+                        <StackPanel
+                            x:Name="STP_DublettenHandy"
+                            Grid.Row="1"
+                            Grid.Column="1"
+                            Grid.ColumnSpan="2"
+                            Margin="8,6,0,0"
+                            d:Visibility="Visible"
+                            Orientation="Horizontal"
+                            Visibility="{Binding IstDublettenOrdnerHandy, Converter={StaticResource CLconverterVisiblityBoolian}}">
+                            <TextBlock
+                                x:Name="IC_DublettenHandy"
+                                Margin="0,0,6,0"
+                                VerticalAlignment="Center"
+                                FontFamily="Segoe MDL2 Assets"
+                                FontSize="12"
+                                Foreground="#FF9B1C1C"
+                                Text="&#xE8EA;" />
+                            <TextBlock
+                                x:Name="TXT_DublettenHandy"
+                                VerticalAlignment="Center"
+                                FontSize="11"
+                                Foreground="#FF9B1C1C"
+                                TextTrimming="CharacterEllipsis"
+                                ToolTip="Vor jedem Einlesen und jeder Suche holt die Anwendung neue Dateien vom Handy in den Spiegelordner (Pfadfeld). Beim Löschen verschwindet das Original auf dem Handy endgültig – das Handy hat keinen Papierkorb –, die Kopie vom PC kommt in den Windows-Papierkorb.">
+                                <Run x:Name="RUN_DublettenHandyVorsatz" Text="Gelöscht wird auf dem Handy: " />
+                                <Run
+                                    x:Name="RUN_DublettenHandyPfad"
+                                    d:Text="Dieser PC\Mein Handy\Interner gemeinsamer Speicher\Pictures\Screenshots"
+                                    FontWeight="SemiBold"
+                                    Text="{Binding DublettenHandyAnzeige, Mode=OneWay}" />
+                            </TextBlock>
+                        </StackPanel>
+
+                        <!--
+                            Platz aller Handykopien. Sichtbar, sobald welche da sind, auch wenn
+                            gerade kein Handy-Ordner gewählt ist: Belegt ist der Platz trotzdem,
+                            und sonst fiele es niemandem auf.
+                        -->
+                        <DockPanel
+                            x:Name="DCK_HandyKopien"
+                            Grid.Row="2"
+                            Grid.Column="1"
+                            Grid.ColumnSpan="2"
+                            Margin="8,6,0,0"
+                            d:Visibility="Visible"
+                            Visibility="{Binding IsHandyKopienVorhanden, Converter={StaticResource CLconverterVisiblityBoolian}}">
+                            <Button
+                                x:Name="BTN_HandyKopienZeigen"
+                                Margin="8,0,0,0"
+                                Background="White"
+                                Command="{Binding CommandExecuteHandyKopienZeigenCommand}"
+                                Content="Ordner zeigen"
+                                DockPanel.Dock="Right"
+                                Style="{StaticResource ButtonBasis}"
+                                ToolTip="Ordner mit den Handykopien im Explorer öffnen" />
+                            <TextBlock
+                                x:Name="IC_HandyKopien"
+                                Margin="0,0,6,0"
+                                VerticalAlignment="Center"
+                                DockPanel.Dock="Left"
+                                FontFamily="Segoe MDL2 Assets"
+                                FontSize="12"
+                                Foreground="#FF1F2937"
+                                Text="&#xEDA2;" />
+                            <TextBlock
+                                x:Name="TXT_HandyKopien"
+                                VerticalAlignment="Center"
+                                d:ToolTip="1200 Dateien in C:\Beispiel\Daten\Handyspiegel"
+                                FontSize="12"
+                                Foreground="#FF1F2937"
+                                TextTrimming="CharacterEllipsis"
+                                ToolTip="{Binding HandyKopienTooltip}">
+                                <Run x:Name="RUN_HandyKopienVorsatz" Text="Handykopien auf diesem PC:" />
+                                <Run
+                                    x:Name="RUN_HandyKopienGroesse"
+                                    d:Text="4,20 GB"
+                                    FontWeight="Bold"
+                                    Text="{Binding HandyKopienGroesse, Mode=OneWay}" />
+                                <Run
+                                    x:Name="RUN_HandyKopienFrei"
+                                    d:Text="· auf C: noch 120,00 GB frei"
+                                    Text="{Binding HandyKopienFrei, Mode=OneWay}" />
+                            </TextBlock>
+                        </DockPanel>
                     </Grid>
                 </Border>
 
@@ -629,7 +811,6 @@
                                 <ListBox
                                     x:Name="LBX_ReferenzOrdner"
                                     d:ItemsSource="{d:SampleData ItemCount=2}"
-                                    AllowDrop="False"
                                     Background="Transparent"
                                     BorderThickness="0"
                                     FocusVisualStyle="{x:Null}"
@@ -755,17 +936,16 @@
                             Foreground="#FF1F2937"
                             IsChecked="{Binding DublettenMitUnterordnern}"
                             IsEnabled="{Binding DublettenOptionenBedienbar}"
-                            ToolTip="Aus: nur der Ordner selbst. Ein: alle Unterordner mit – auf grossen Bäumen deutlich langsamer.">
+                            ToolTip="Aus: Durchsucht nur die oberste Ebene, im Dubletten-Ordner wie in den Referenzordnern.&#x0a;Ein: Durchsucht auf beiden Seiten auch alle Unterordner – bei vielen Unterordnern deutlich langsamer.">
                             <StackPanel x:Name="STP_UnterordnerInhalt" Orientation="Horizontal">
                                 <TextBlock
                                     x:Name="IC_Unterordner"
-                                    Margin="0,0,6,0"
-                                    VerticalAlignment="Center"
-                                    FontFamily="Segoe MDL2 Assets"
-                                    FontSize="13"
-                                    Foreground="#FF64748B"
+                                    Style="{StaticResource OptionsSymbol}"
                                     Text="&#xED43;" />
-                                <TextBlock x:Name="TXT_Unterordner" Text="Unterordner einbeziehen" />
+                                <TextBlock
+                                    x:Name="TXT_Unterordner"
+                                    VerticalAlignment="Center"
+                                    Text="Unterordner einbeziehen" />
                             </StackPanel>
                         </CheckBox>
 
@@ -781,18 +961,12 @@
                             Foreground="#FF1F2937"
                             IsChecked="{Binding DublettenAlleDateitypen}"
                             IsEnabled="{Binding DublettenOptionenBedienbar}"
-                            ToolTip="Aus: nur Bilddateien (jpg, png, bmp, gif, webp). Ein: jede Datei – auch Archive, Videos, Dokumente. Die Liste wird sofort neu eingelesen.">
+                            ToolTip="Aus: Sucht nur Bilddateien (jpg, png, bmp, gif, webp).&#x0a;Ein: Sucht jede Datei, auch Archive, Videos und Dokumente.&#x0a;Bei einem Handy-Ordner werden die fehlenden Dateien dafür erst auf den PC kopiert – bei Videos und Apps kann das dauern.">
                             <StackPanel x:Name="STP_DateitypenInhalt" Orientation="Horizontal">
-                                <TextBlock
-                                    x:Name="IC_Dateitypen"
-                                    Margin="0,0,6,0"
-                                    VerticalAlignment="Center"
-                                    FontFamily="Segoe MDL2 Assets"
-                                    FontSize="13">
+                                <TextBlock x:Name="IC_Dateitypen">
                                     <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
+                                        <Style BasedOn="{StaticResource OptionsSymbol}" TargetType="TextBlock">
                                             <Setter Property="Text" Value="&#xEB9F;" />
-                                            <Setter Property="Foreground" Value="#FF64748B" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding DublettenAlleDateitypen}" Value="True">
                                                     <Setter Property="Text" Value="&#xE71D;" />
@@ -802,7 +976,10 @@
                                         </Style>
                                     </TextBlock.Style>
                                 </TextBlock>
-                                <TextBlock x:Name="TXT_Dateitypen" Text="Alle Dateitypen" />
+                                <TextBlock
+                                    x:Name="TXT_Dateitypen"
+                                    VerticalAlignment="Center"
+                                    Text="Alle Dateitypen" />
                             </StackPanel>
                         </CheckBox>
                     </StackPanel>
@@ -844,18 +1021,12 @@
                             Foreground="#FF1F2937"
                             IsChecked="{Binding DublettenNurGleicherName}"
                             IsEnabled="{Binding DublettenOptionenBedienbar}"
-                            ToolTip="Aus: jede Datei wird gegen den gesamten Bestand gleicher Grösse geprüft. Ein: nur gegen Dateien mit demselben Dateinamen – die Ordner dürfen anders heissen. Deutlich schneller, besonders über Netzlaufwerke.">
+                            ToolTip="Aus: Vergleicht mit allen gleich grossen Dateien im Bestand, egal wie sie heissen.&#x0a;Ein: Vergleicht nur mit Dateien gleichen Namens, egal in welchem Ordner – deutlich schneller, besonders über Netzlaufwerke.">
                             <StackPanel x:Name="STP_NurGleicherNameInhalt" Orientation="Horizontal">
-                                <TextBlock
-                                    x:Name="IC_NurGleicherName"
-                                    Margin="0,0,6,0"
-                                    VerticalAlignment="Center"
-                                    FontFamily="Segoe MDL2 Assets"
-                                    FontSize="13">
+                                <TextBlock x:Name="IC_NurGleicherName">
                                     <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
+                                        <Style BasedOn="{StaticResource OptionsSymbol}" TargetType="TextBlock">
                                             <Setter Property="Text" Value="&#xE8AC;" />
-                                            <Setter Property="Foreground" Value="#FF64748B" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding DublettenNurGleicherName}" Value="True">
                                                     <Setter Property="Foreground" Value="#FF1F2937" />
@@ -864,7 +1035,10 @@
                                         </Style>
                                     </TextBlock.Style>
                                 </TextBlock>
-                                <TextBlock x:Name="TXT_NurGleicherName" Text="Nur gleicher Dateiname" />
+                                <TextBlock
+                                    x:Name="TXT_NurGleicherName"
+                                    VerticalAlignment="Center"
+                                    Text="Nur gleicher Dateiname" />
                             </StackPanel>
                         </CheckBox>
 
@@ -891,21 +1065,22 @@
                             Foreground="#FF1F2937"
                             IsChecked="{Binding DublettenTiefenpruefung}"
                             IsEnabled="{Binding DublettenTiefenpruefungBedienbar}"
-                            ToolTip="Ein (Vorgabe): Der Inhalt wird gelesen und geprüft – ein Treffer ist dann sicher. Aus: Es entscheidet allein der Dateiname, keine Datei wird geöffnet. Das ist in Sekunden fertig, kann aber gleichnamige Dateien mit verschiedenem Inhalt zusammenbringen. Nur zusammen mit „Nur gleicher Dateiname“ abschaltbar.">
+                            ToolTip="Aus: Vergleicht nur die Dateinamen – in Sekunden fertig, aber gleichnamige Dateien können verschiedenen Inhalt haben.&#x0a;Ein (Vorgabe): Liest und vergleicht den Inhalt – ein Treffer ist dann sicher.&#x0a;Gelesen wird direkt vom Laufwerk, nicht aus dem Arbeitsspeicher.&#x0a;Nur zusammen mit „Nur gleicher Dateiname“ abschaltbar.">
                             <StackPanel x:Name="STP_TiefenpruefungInhalt" Orientation="Horizontal">
-                                <TextBlock
-                                    x:Name="IC_Tiefenpruefung"
-                                    Margin="0,0,6,0"
-                                    VerticalAlignment="Center"
-                                    FontFamily="Segoe MDL2 Assets"
-                                    FontSize="13">
+                                <TextBlock x:Name="IC_Tiefenpruefung">
                                     <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Setter Property="Text" Value="&#xE9D9;" />
+                                        <!--
+                                            Derselbe Fingerabdruck wie IC_SucheFingerabdruck. Grösser als
+                                            die Symbole daneben, weil die Rillen bei 13 zulaufen.
+                                        -->
+                                        <Style BasedOn="{StaticResource OptionsSymbol}" TargetType="TextBlock">
+                                            <Setter Property="Text" Value="&#xE928;" />
+                                            <Setter Property="FontSize" Value="16" />
                                             <Setter Property="Foreground" Value="#FF1F2937" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding DublettenTiefenpruefung}" Value="False">
                                                     <Setter Property="Text" Value="&#xE7BA;" />
+                                                    <Setter Property="FontSize" Value="13" />
                                                     <Setter Property="Foreground" Value="#FFB45309" />
                                                 </DataTrigger>
                                                 <DataTrigger Binding="{Binding DublettenNurGleicherName}" Value="False">
@@ -915,7 +1090,10 @@
                                         </Style>
                                     </TextBlock.Style>
                                 </TextBlock>
-                                <TextBlock x:Name="TXT_Tiefenpruefung" Text="Inhalt prüfen" />
+                                <TextBlock
+                                    x:Name="TXT_Tiefenpruefung"
+                                    VerticalAlignment="Center"
+                                    Text="Inhalt prüfen" />
                             </StackPanel>
                         </CheckBox>
                     </StackPanel>
@@ -990,7 +1168,7 @@
                     <!--
                         Erscheint erst, wenn im Dubletten-Ordner keine Datei mehr liegt –
                         also typischerweise nach dem Aufräumen. Löschstil, weil der Ordner
-                        tatsächlich verschwindet (in den Papierkorb).
+                        tatsächlich verschwindet.
                     -->
                     <Button
                         x:Name="BTN_LeerenOrdnerLoeschen"
@@ -1000,7 +1178,7 @@
                         d:Visibility="Visible"
                         Command="{Binding CommandExecuteLeerenDublettenOrdnerLoeschenCommand}"
                         Style="{StaticResource ButtonLöschen}"
-                        ToolTip="Der Dubletten-Ordner enthält keine Datei mehr – leere Hülle samt leerer Unterordner in den Papierkorb verschieben"
+                        ToolTip="Der Dubletten-Ordner enthält keine Datei mehr – leere Hülle samt leerer Unterordner entfernen"
                         Visibility="{Binding DublettenOrdnerIstLeer, Converter={StaticResource CLconverterVisiblityBoolian}}">
                         <StackPanel x:Name="STP_LeerenOrdnerInhalt" Orientation="Horizontal">
                             <TextBlock
@@ -1044,9 +1222,10 @@
             Style="{StaticResource Karte}">
             <Grid x:Name="GRD_Suche">
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="COL_SucheSymbol" Width="Auto" />
                     <ColumnDefinition x:Name="COL_SucheButton" Width="Auto" />
-                    <ColumnDefinition x:Name="COL_SucheAbbrechen" Width="Auto" />
                     <ColumnDefinition x:Name="COL_SucheFortschritt" Width="*" />
+                    <ColumnDefinition x:Name="COL_SucheLeserate" Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition x:Name="ROW_SucheBedienung" Height="Auto" />
@@ -1056,30 +1235,172 @@
                 <!--
                     Verlauf der Leserate über den ganzen Lauf. Zeigt, ob die Leitung
                     gleichmässig liefert oder einbricht — die Zahl in der Statuszeile sagt
-                    nur, wie es gerade ist. Erscheint ab der ersten Suche mit
-                    Tiefenprüfung und bleibt danach stehen; ein neuer Lauf beginnt ihn neu.
+                    nur, wie es gerade ist. Offen während einer Suche mit
+                    Tiefenprüfung und während des Löschens; danach klappt er zu und gibt der Trefferliste den
+                    Platz. BTN_LeserateVerlauf holt ihn zurück.
                     Getastet wird im festen Takt, siehe LeserateGraph.cs.
                 -->
-                <ansichten:LeserateGraph
-                    x:Name="GRF_DublettenLeserate"
+                <!--
+                    Bis zu drei Verläufe mit je eigener Skala: Schritt 1 kopiert vom Handy,
+                    Schritt 2 vergleicht auf dem PC, dazu das Löschen in Dateien/s. Das
+                    UniformGrid teilt die Breite gleichmässig auf die sichtbaren auf.
+                -->
+                <UniformGrid
+                    x:Name="UGR_Verlauf"
                     Grid.Row="1"
-                    Grid.ColumnSpan="3"
-                    Height="64"
+                    Grid.ColumnSpan="4"
                     Margin="0,10,0,0"
                     d:Visibility="Visible"
-                    ClipToBounds="True"
-                    IsAktiv="{Binding CommandExecuteByteDublettenSuchenCommand.IsRunning}"
-                    Visibility="{Binding IsDublettenLeserateSichtbar, Converter={StaticResource CLconverterVisiblityBoolian}}"
-                    Wert="{Binding DublettenLeserate}" />
+                    Rows="1"
+                    Visibility="{Binding IsDublettenLeserateSichtbar, Converter={StaticResource CLconverterVisiblityBoolian}}">
+                    <StackPanel
+                        x:Name="STP_KopierVerlauf"
+                        Margin="0,0,12,0"
+                        d:Visibility="Visible"
+                        Visibility="{Binding IsHandyKopierVerlaufVorhanden, Converter={StaticResource CLconverterVisiblityBoolian}}">
+                        <TextBlock
+                            x:Name="TXT_KopierVerlaufTitel"
+                            Margin="0,0,0,4"
+                            d:Text="1 · Vom Handy kopieren – 1,90 GB in 1:04 min, im Schnitt 30 MB/s"
+                            FontSize="11"
+                            FontWeight="SemiBold"
+                            Foreground="{StaticResource FarbeKopieren}"
+                            Text="{Binding HandyKopierTitel}"
+                            TextTrimming="CharacterEllipsis"
+                            ToolTip="{Binding HandyKopierTitel}" />
+                        <ansichten:LeserateGraph
+                            x:Name="GRF_HandyKopierRate"
+                            Height="64"
+                            ClipToBounds="True"
+                            IsAktiv="{Binding IsHandyKopierenAktiv}"
+                            LeerHinweis="Das Kopieren war zu kurz für einen Verlauf"
+                            Linie="{StaticResource FarbeKopieren}"
+                            Wert="{Binding HandyKopierRate}" />
+                    </StackPanel>
+
+                    <StackPanel
+                        x:Name="STP_VergleichVerlauf"
+                        d:Visibility="Visible"
+                        Visibility="{Binding IsDublettenVergleichVerlaufVorhanden, Converter={StaticResource CLconverterVisiblityBoolian}}">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsLoeschVerlaufVorhanden}" Value="True">
+                                        <Setter Property="Margin" Value="0,0,12,0" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <!--  Steht der Vergleich allein, gibt es nichts zu unterscheiden, dann entfällt die Überschrift.  -->
+                        <TextBlock
+                            x:Name="TXT_VergleichVerlaufTitel"
+                            Margin="0,0,0,4"
+                            d:Visibility="Visible"
+                            FontSize="11"
+                            FontWeight="SemiBold"
+                            Foreground="#FF64748B">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="Vergleichen" />
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsLoeschVerlaufVorhanden}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsHandyKopierVerlaufVorhanden}" Value="True">
+                                            <Setter Property="Text" Value="2 · Auf dem PC vergleichen" />
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <ansichten:LeserateGraph
+                            x:Name="GRF_DublettenLeserate"
+                            Height="64"
+                            ClipToBounds="True"
+                            IsAktiv="{Binding IsDublettenVergleichAktiv}"
+                            LeerHinweis="{Binding DublettenLeserateLeerHinweis}"
+                            Wert="{Binding DublettenLeserate}" />
+                    </StackPanel>
+
+                    <StackPanel
+                        x:Name="STP_LoeschVerlauf"
+                        d:Visibility="Visible"
+                        Visibility="{Binding IsLoeschVerlaufVorhanden, Converter={StaticResource CLconverterVisiblityBoolian}}">
+                        <TextBlock
+                            x:Name="TXT_LoeschVerlaufTitel"
+                            Margin="0,0,0,4"
+                            d:Text="Löschen – 340 Dateien in 24 s, im Schnitt 14 Dateien/s"
+                            FontSize="11"
+                            FontWeight="SemiBold"
+                            Foreground="{StaticResource FarbeLoeschen}"
+                            Text="{Binding LoeschVerlaufTitel}"
+                            TextTrimming="CharacterEllipsis"
+                            ToolTip="{Binding LoeschVerlaufTitel}" />
+                        <ansichten:LeserateGraph
+                            x:Name="GRF_DublettenLoeschRate"
+                            Height="64"
+                            ClipToBounds="True"
+                            Einheit="Dateien/s"
+                            IsAktiv="{Binding IsDublettenLoeschenAktiv}"
+                            LeerHinweis="{Binding LoeschVerlaufLeerHinweis}"
+                            Linie="{StaticResource FarbeLoeschen}"
+                            Wert="{Binding DublettenLoeschRate}" />
+                    </StackPanel>
+                </UniformGrid>
+
+                <!--
+                    Fingerabdruck: Gesucht wird der unverwechselbare Inhalt einer Datei,
+                    nicht ihr Aussehen. Steht gross vor dem Knopf statt klein darin, weil
+                    die Rillen bei der Symbolgrösse der Knöpfe zulaufen.
+
+                    Ohne „Inhalt prüfen" stattdessen das halb offene Auge: Es wird nur
+                    flüchtig hingesehen, allein auf den Namen. Kein Etikett, das steht in der
+                    Bildersuche für erkannte Begriffe. Neutrale Farbe, die Warnung trägt
+                    schon IC_Tiefenpruefung. Gleiche feste Breite für beide Symbole, damit
+                    der Knopf daneben beim Umschalten stehen bleibt.
+                -->
+                <TextBlock
+                    x:Name="IC_SucheFingerabdruck"
+                    Grid.Column="0"
+                    Width="28"
+                    Margin="0,0,12,0"
+                    VerticalAlignment="Center"
+                    FontFamily="Segoe MDL2 Assets"
+                    FontSize="28"
+                    Foreground="#FF64748B">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Text" Value="&#xE928;" />
+                            <Setter Property="ToolTip" Value="Der Inhalt der Dateien wird verglichen" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding DublettenTiefenpruefung}" Value="False">
+                                    <Setter Property="Text" Value="&#xE890;" />
+                                    <Setter Property="ToolTip" Value="Nur der Dateiname wird verglichen, nicht der Inhalt" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
 
                 <Button
                     x:Name="BTN_ByteDublettenSuchen"
-                    Grid.Column="0"
+                    Grid.Column="1"
                     Margin="0,0,8,0"
                     VerticalAlignment="Center"
-                    Command="{Binding CommandExecuteByteDublettenSuchenCommand}"
-                    Style="{StaticResource ButtonBasis}"
-                    ToolTip="Im Dubletten-Ordner alles suchen, was byte-identisch im Referenzbestand liegt">
+                    Command="{Binding CommandExecuteByteDublettenSuchenCommand}">
+                    <!--  Ohne „Inhalt prüfen" verspräche „Byte-Duplikate" einen Vergleich, der nicht stattfindet.  -->
+                    <Button.Style>
+                        <Style BasedOn="{StaticResource ButtonBasis}" TargetType="Button">
+                            <Setter Property="ToolTip" Value="Im Dubletten-Ordner alles suchen, was byte-identisch im Referenzbestand liegt" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding DublettenTiefenpruefung}" Value="False">
+                                    <Setter Property="ToolTip" Value="Im Dubletten-Ordner alles suchen, was unter gleichem Namen im Referenzbestand liegt – der Inhalt wird nicht geprüft" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
                     <StackPanel x:Name="STP_SuchenInhalt" Orientation="Horizontal">
                         <TextBlock
                             x:Name="IC_Suchen"
@@ -1088,7 +1409,18 @@
                             FontFamily="Segoe MDL2 Assets"
                             FontSize="11"
                             Text="&#xE71E;" />
-                        <TextBlock x:Name="TXT_Suchen" Text="Byte-Duplikate suchen" />
+                        <TextBlock x:Name="TXT_Suchen">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="Byte-Duplikate suchen" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DublettenTiefenpruefung}" Value="False">
+                                            <Setter Property="Text" Value="Gleiche Namen suchen" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                     </StackPanel>
                 </Button>
 
@@ -1123,6 +1455,7 @@
                             <ColumnDefinition x:Name="COL_Restzeit" Width="Auto" />
                             <ColumnDefinition x:Name="COL_Abbrechen" Width="Auto" />
                             <ColumnDefinition x:Name="COL_SucheAbbrechenBalken" Width="Auto" />
+                            <ColumnDefinition x:Name="COL_EinlesenAbbrechenBalken" Width="Auto" />
                         </Grid.ColumnDefinitions>
 
                         <ProgressBar
@@ -1133,10 +1466,20 @@
                             d:Value="35"
                             Background="#FFEFF1F4"
                             BorderThickness="0"
-                            Foreground="#FF64748B"
                             IsIndeterminate="{Binding DublettenFortschrittUnbestimmt}"
                             Maximum="{Binding DublettenFortschrittMax}"
-                            Value="{Binding DublettenFortschritt}" />
+                            Value="{Binding DublettenFortschritt}">
+                            <ProgressBar.Style>
+                                <Style TargetType="ProgressBar">
+                                    <Setter Property="Foreground" Value="#FF64748B" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsHandyKopierenAktiv}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource FarbeKopieren}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ProgressBar.Style>
+                        </ProgressBar>
 
                         <TextBlock
                             x:Name="TXT_DublettenRestzeit"
@@ -1161,7 +1504,7 @@
                             FontFamily="Segoe MDL2 Assets"
                             FontSize="10"
                             Style="{StaticResource ButtonLöschen}"
-                            ToolTip="Verschieben in den Papierkorb abbrechen"
+                            ToolTip="Löschen abbrechen – was schon gelöscht ist, bleibt gelöscht"
                             Visibility="{Binding CommandExecuteMarkierteLoeschenCommand.IsRunning, Converter={StaticResource CLconverterVisiblityBoolian}}" />
 
                         <!--
@@ -1177,15 +1520,100 @@
                             VerticalAlignment="Center"
                             d:Visibility="Visible"
                             Command="{Binding CommandExecuteByteDublettenSuchenCancelCommand}"
-                            Content="&#xE711;"
+                            Content="Abbrechen"
                             Cursor="Hand"
-                            FontFamily="Segoe MDL2 Assets"
-                            FontSize="10"
+                            FontSize="11"
                             Style="{StaticResource ButtonSekundär}"
                             ToolTip="Suche abbrechen"
                             Visibility="{Binding CommandExecuteByteDublettenSuchenCommand.IsRunning, Converter={StaticResource CLconverterVisiblityBoolian}}" />
+
+                        <!--
+                            Einlesen abbrechen, auch das Kopieren vom Handy. BTN_EinlesenAbbrechen
+                            sitzt in der Ordner-Karte und ist mit ihr weg, sobald sie eingeklappt
+                            ist; neben dem Balken bleibt der Abbruch immer erreichbar.
+                        -->
+                        <Button
+                            x:Name="BTN_EinlesenAbbrechenBalken"
+                            Grid.Column="4"
+                            Margin="8,0,0,0"
+                            Padding="6,2"
+                            VerticalAlignment="Center"
+                            d:Visibility="Visible"
+                            Command="{Binding CommandExecuteDublettenOrdnerNeuLesenCancelCommand}"
+                            Content="Abbrechen"
+                            Cursor="Hand"
+                            FontSize="11"
+                            Visibility="{Binding CommandExecuteDublettenOrdnerNeuLesenCommand.IsRunning, Converter={StaticResource CLconverterVisiblityBoolian}}">
+                            <Button.Style>
+                                <Style BasedOn="{StaticResource ButtonSekundär}" TargetType="Button">
+                                    <Setter Property="ToolTip" Value="Einlesen abbrechen" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IstDublettenOrdnerHandy}" Value="True">
+                                            <Setter Property="ToolTip" Value="Einlesen abbrechen – was schon vom Handy kopiert ist, bleibt auf dem PC und wird nicht noch einmal geholt" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
                     </Grid>
                 </StackPanel>
+
+                <!--  Nach dem Lauf: Verlauf auf- und zuklappen. Winkel wie am Kopf der Ordner-Karte.  -->
+                <Button
+                    x:Name="BTN_LeserateVerlauf"
+                    Grid.Column="3"
+                    Margin="12,0,0,0"
+                    Padding="8,0"
+                    VerticalAlignment="Top"
+                    d:Visibility="Visible"
+                    Command="{Binding CommandExecuteLeserateToggleCommand}"
+                    Style="{StaticResource ButtonSekundär}"
+                    ToolTip="Verlauf der Geschwindigkeit des letzten Laufs ein- oder ausblenden"
+                    Visibility="{Binding IsDublettenLeserateVorhanden, Converter={StaticResource CLconverterVisiblityBoolian}}">
+                    <StackPanel x:Name="STP_LeserateVerlaufInhalt" Orientation="Horizontal">
+                        <TextBlock
+                            x:Name="IC_LeserateVerlauf"
+                            Margin="0,0,6,0"
+                            VerticalAlignment="Center"
+                            FontFamily="Segoe MDL2 Assets"
+                            FontSize="12"
+                            Text="&#xE9D2;" />
+                        <TextBlock
+                            x:Name="TXT_LeserateVerlauf"
+                            VerticalAlignment="Center"
+                            FontSize="11">
+                            <!--  Nach einem Löschlauf steht mehr dahinter als die Leserate.  -->
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="Leserate" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsLoeschVerlaufVorhanden}" Value="True">
+                                            <Setter Property="Text" Value="Verlauf" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock
+                            x:Name="IC_LeserateVerlaufPfeil"
+                            Margin="6,0,0,0"
+                            VerticalAlignment="Center"
+                            FontFamily="Segoe MDL2 Assets"
+                            FontSize="9"
+                            Foreground="#FF94A3B8">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="&#xE70D;" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsDublettenLeserateSichtbar}" Value="True">
+                                            <Setter Property="Text" Value="&#xE70E;" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+                </Button>
             </Grid>
         </Border>
 
@@ -1199,6 +1627,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition x:Name="ROW_TrefferKopf" Height="Auto" />
                     <RowDefinition x:Name="ROW_Gleichstand" Height="Auto" />
+                    <RowDefinition x:Name="ROW_InhaltAbweichend" Height="Auto" />
                     <RowDefinition x:Name="ROW_TrefferListe" Height="*" />
                 </Grid.RowDefinitions>
 
@@ -1380,11 +1809,10 @@
                 </Grid>
 
                 <!--
-                    Ergebnis des Ordnervergleichs (FileSync-Denke): Deckt sich der
-                    Dubletten-Ordner mit dem Referenzordner, steht das hier in einem Satz.
-                    Grün nur im Ganz-oder-gar-nicht-Fall — jede Einschränkung (Rest auf
-                    einer Seite, gesperrte Dateien, mehrere Referenzordner, ungeprüfter
-                    Inhalt) bleibt neutral grau, damit „grün" nie zu viel verspricht.
+                    Ergebnis des Ordnervergleichs: Liegt alles aus dem Dubletten-Ordner auch
+                    im Referenzbestand, steht das hier in einem Satz und die Zeile ist grün.
+                    Fehlt drüben etwas oder wurde der Inhalt nicht geprüft, bleibt sie
+                    neutral grau, damit „grün" nie zu viel verspricht.
                     Ohne Aussage ist der Text leer und die Zeile verschwindet — ausser
                     in der Übersicht: Dort steht darunter die Legende zur Leiste in den
                     Ordnerköpfen, und die bleibt auch ohne Gleichstand stehen.
@@ -1410,7 +1838,7 @@
                                     </MultiDataTrigger.Conditions>
                                     <Setter Property="Visibility" Value="Collapsed" />
                                 </MultiDataTrigger>
-                                <DataTrigger Binding="{Binding DublettenOrdnerDeckungsgleich}" Value="True">
+                                <DataTrigger Binding="{Binding DublettenOrdnerIstVollständigDrüben}" Value="True">
                                     <Setter Property="Background" Value="#FFECFDF3" />
                                     <Setter Property="BorderBrush" Value="#FF6BB68A" />
                                 </DataTrigger>
@@ -1442,8 +1870,8 @@
                                         <Setter Property="Text" Value="&#xE946;" />
                                         <Setter Property="Foreground" Value="#FF64748B" />
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding DublettenOrdnerDeckungsgleich}" Value="True">
-                                                <!--  Haken im Kreis: beide Seiten sind gleich.  -->
+                                            <DataTrigger Binding="{Binding DublettenOrdnerIstVollständigDrüben}" Value="True">
+                                                <!--  Haken im Kreis: alles liegt auch drüben.  -->
                                                 <Setter Property="Text" Value="&#xE930;" />
                                                 <Setter Property="Foreground" Value="#FF059669" />
                                             </DataTrigger>
@@ -1455,7 +1883,7 @@
                             <StackPanel x:Name="STP_GleichstandTexte" VerticalAlignment="Center">
                                 <TextBlock
                                     x:Name="TXT_GleichstandTitel"
-                                    d:Text="Deckungsgleich – beide Ordner enthalten dieselben 128 Dateien"
+                                    d:Text="Alle 128 Dateien liegen auch im Referenzordner"
                                     FontSize="12"
                                     FontWeight="SemiBold"
                                     Text="{Binding DublettenGleichstandText}"
@@ -1464,7 +1892,7 @@
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Foreground" Value="#FF1F2937" />
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding DublettenOrdnerDeckungsgleich}" Value="True">
+                                                <DataTrigger Binding="{Binding DublettenOrdnerIstVollständigDrüben}" Value="True">
                                                     <Setter Property="Foreground" Value="#FF065F46" />
                                                 </DataTrigger>
                                             </Style.Triggers>
@@ -1475,7 +1903,7 @@
                                 <TextBlock
                                     x:Name="TXT_GleichstandDetail"
                                     Margin="0,2,0,0"
-                                    d:Text="Auch die Ablage stimmt überein – jede Datei liegt auf beiden Seiten im selben Unterordner."
+                                    d:Text="Der Ordner „Urlaub“ dort ist eine 1:1-Kopie. Ausserdem liegen im Referenzordner noch 5000 andere Dateien."
                                     FontSize="11"
                                     Foreground="Gray"
                                     Text="{Binding DublettenGleichstandDetail}"
@@ -1653,9 +2081,64 @@
                     </StackPanel>
                 </Border>
 
+                <!--
+                    Warnung vor womöglich beschädigten Kopien. Eigene Karte in kräftigem
+                    Gelb statt eines Satzes in der Zeile darüber: Sie muss auch auffallen,
+                    wenn man nur schnell löschen will.
+                -->
+                <Border
+                    x:Name="BRD_InhaltAbweichend"
+                    Grid.Row="2"
+                    Margin="0,0,0,8"
+                    Padding="10,8"
+                    d:Visibility="Visible"
+                    Background="#FFFFEB3B"
+                    BorderBrush="#FF1F2937"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    SnapsToDevicePixels="True">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding DublettenAbweichendText}" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <DockPanel x:Name="DCK_InhaltAbweichend">
+                        <TextBlock
+                            x:Name="IC_InhaltAbweichend"
+                            Margin="0,0,10,0"
+                            VerticalAlignment="Center"
+                            DockPanel.Dock="Left"
+                            FontFamily="Segoe MDL2 Assets"
+                            FontSize="20"
+                            Foreground="#FFD00000"
+                            Text="&#xE7BA;" />
+                        <StackPanel x:Name="STP_InhaltAbweichendTexte" VerticalAlignment="Center">
+                            <TextBlock
+                                x:Name="TXT_InhaltAbweichendTitel"
+                                d:Text="2 Dateien haben gleichen Namen und gleiche Grösse, aber anderen Inhalt"
+                                FontSize="14"
+                                FontWeight="SemiBold"
+                                Foreground="#FF1F2937"
+                                Text="{Binding DublettenAbweichendText}"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                x:Name="TXT_InhaltAbweichendDetail"
+                                Margin="0,2,0,0"
+                                FontSize="12"
+                                Foreground="#FF1F2937"
+                                Text="Eine der beiden Seiten ist möglicherweise beschädigt. In der Löschliste stehen sie ganz oben, ohne Haken."
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
                 <Border
                     x:Name="BRD_TrefferListe"
-                    Grid.Row="2"
+                    Grid.Row="3"
                     Background="#FFFCFCFD"
                     BorderBrush="#FFE5E7EB"
                     BorderThickness="1"
@@ -1664,7 +2147,9 @@
                         <ListBox
                             x:Name="LBX_ByteDubletten"
                             HorizontalContentAlignment="Stretch"
-                            d:Visibility="Collapsed"
+                            d:Height="410"
+                            d:VerticalAlignment="Top"
+                            d:Visibility="Visible"
                             Background="Transparent"
                             BorderThickness="0"
                             FocusVisualStyle="{x:Null}"
@@ -1740,13 +2225,18 @@
                                                 Designer), bleibt das Image leer und der Platzhalter
                                                 scheint durch. So bleibt die Spalte immer belegt und
                                                 die Zeilen fluchten.
+                                                
+                                                Darüber die Vorschau der Datei, siehe DateiVorschau.
+                                                Hat die Datei keine, bleibt das Symbol stehen. Bei
+                                                allem ausser Bildern sitzt es klein in der Ecke der
+                                                Vorschau, sonst sähe ein Video aus wie ein Foto.
                                             -->
                                             <Grid
                                                 x:Name="GRD_ZeileDateiIcon"
                                                 Grid.Column="1"
-                                                Width="16"
-                                                Height="16"
-                                                Margin="0,0,8,0"
+                                                Width="40"
+                                                Height="40"
+                                                Margin="0,0,10,0"
                                                 VerticalAlignment="Center">
                                                 <TextBlock
                                                     x:Name="IC_ZeileIconPlatzhalter"
@@ -1758,8 +2248,34 @@
                                                     Text="&#xE7C3;" />
                                                 <Image
                                                     x:Name="IMG_ZeileDateiIcon"
-                                                    RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                                    Width="16"
+                                                    Height="16"
+                                                    RenderOptions.BitmapScalingMode="HighQuality"
                                                     Source="{Binding DublettenDatei, Converter={StaticResource CLconverterStringZuDateiIcon}}" />
+                                                <Border
+                                                    x:Name="BRD_ZeileVorschau"
+                                                    Background="#FFF3F4F6"
+                                                    CornerRadius="3">
+                                                    <Image
+                                                        x:Name="IMG_ZeileVorschau"
+                                                        ansichten:DateiVorschau.Datei="{Binding DublettenDatei}"
+                                                        RenderOptions.BitmapScalingMode="HighQuality"
+                                                        Stretch="Uniform" />
+                                                </Border>
+                                                <Border
+                                                    x:Name="BRD_ZeileIconMarke"
+                                                    Padding="1"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Bottom"
+                                                    Background="White"
+                                                    CornerRadius="3">
+                                                    <Image
+                                                        x:Name="IMG_ZeileIconMarke"
+                                                        Width="16"
+                                                        Height="16"
+                                                        RenderOptions.BitmapScalingMode="HighQuality"
+                                                        Source="{Binding Source, ElementName=IMG_ZeileDateiIcon}" />
+                                                </Border>
                                             </Grid>
 
                                             <StackPanel x:Name="STP_ZeilePfade" Grid.Column="2">
@@ -1776,7 +2292,7 @@
                                                     x:Name="TXT_ZeileDublettenOrdner"
                                                     FontSize="10"
                                                     Foreground="#FF9B1C1C"
-                                                    Text="{Binding DublettenOrdner}"
+                                                    Text="{Binding DublettenOrdnerAnzeige}"
                                                     TextTrimming="CharacterEllipsis"
                                                     ToolTip="{Binding DublettenDatei}" />
                                                 <!--  Behaltenes Gegenstück  -->
@@ -1805,10 +2321,65 @@
                                                                         <Setter Property="Text" Value="&#xE7BA;" />
                                                                         <Setter Property="Foreground" Value="#FFB45309" />
                                                                     </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IstInhaltAbweichend}" Value="True">
+                                                                        <Setter Property="Text" Value="&#xE7BA;" />
+                                                                        <Setter Property="Foreground" Value="#FFD00000" />
+                                                                    </DataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
                                                         </TextBlock.Style>
                                                     </TextBlock>
+                                                    <!--
+                                                        Vor dem Pfad, sonst schöbe ein langer sie aus dem Bild.
+                                                        Nur bei Namenstreffern und anderem Inhalt. Nennt bei
+                                                        abweichender Grösse gleich die des Bestands —
+                                                        das ist der Fall, in dem sicher feststeht, dass
+                                                        es nicht dieselbe Datei ist. Ohne d:-Werte: Die
+                                                        Beispieldaten zeigen beide Fälle im Designer.
+                                                    -->
+                                                    <Border
+                                                        x:Name="BRD_ZeilePruefung"
+                                                        Margin="0,0,6,0"
+                                                        Padding="5,0"
+                                                        VerticalAlignment="Center"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        ToolTip="{Binding PruefungTooltip}">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Background" Value="#FFFEF3C7" />
+                                                                <Setter Property="BorderBrush" Value="#FFFCD34D" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding PruefungHinweis}" Value="">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                    </DataTrigger>
+                                                                    <!--  Gleiche Farbe wie BRD_InhaltAbweichend, damit man die Zeilen dazu findet.  -->
+                                                                    <DataTrigger Binding="{Binding IstInhaltAbweichend}" Value="True">
+                                                                        <Setter Property="Background" Value="#FFFFEB3B" />
+                                                                        <Setter Property="BorderBrush" Value="#FF1F2937" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <TextBlock
+                                                            x:Name="TXT_ZeilePruefung"
+                                                            Text="{Binding PruefungHinweis}">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="FontSize" Value="10" />
+                                                                    <Setter Property="Foreground" Value="#FFB45309" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IstInhaltAbweichend}" Value="True">
+                                                                            <Setter Property="FontSize" Value="12" />
+                                                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                                                            <Setter Property="Foreground" Value="#FF1F2937" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </Border>
+
                                                     <TextBlock
                                                         x:Name="TXT_ZeileReferenz"
                                                         FontSize="10"
@@ -1816,32 +2387,6 @@
                                                         Text="{Binding ReferenzDatei}"
                                                         TextTrimming="CharacterEllipsis"
                                                         ToolTip="{Binding ReferenzDatei}" />
-
-                                                    <!--
-                                                        Nur bei Namenstreffern sichtbar. Nennt bei
-                                                        abweichender Grösse gleich die des Bestands —
-                                                        das ist der Fall, in dem sicher feststeht, dass
-                                                        es nicht dieselbe Datei ist.
-                                                    -->
-                                                    <Border
-                                                        x:Name="BRD_ZeilePruefung"
-                                                        Margin="6,0,0,0"
-                                                        Padding="5,0"
-                                                        VerticalAlignment="Center"
-                                                        d:Visibility="Visible"
-                                                        Background="#FFFEF3C7"
-                                                        BorderBrush="#FFFCD34D"
-                                                        BorderThickness="1"
-                                                        CornerRadius="4"
-                                                        ToolTip="{Binding PruefungTooltip}"
-                                                        Visibility="{Binding IstNurNamensTreffer, Converter={StaticResource CLconverterVisiblityBoolian}}">
-                                                        <TextBlock
-                                                            x:Name="TXT_ZeilePruefung"
-                                                            d:Text="nur Name — Bestand 2,4 MB"
-                                                            FontSize="10"
-                                                            Foreground="#FFB45309"
-                                                            Text="{Binding PruefungHinweis}" />
-                                                    </Border>
                                                 </StackPanel>
                                             </StackPanel>
 
@@ -1873,6 +2418,15 @@
                                     </Border>
 
                                     <DataTemplate.Triggers>
+                                        <!--  Keine Vorschau (oder noch nicht geladen): Das Dateisymbol bleibt.  -->
+                                        <DataTrigger Binding="{Binding Source, ElementName=IMG_ZeileVorschau}" Value="{x:Null}">
+                                            <Setter TargetName="BRD_ZeileVorschau" Property="Visibility" Value="Collapsed" />
+                                            <Setter TargetName="BRD_ZeileIconMarke" Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                        <Trigger SourceName="IMG_ZeileVorschau" Property="ansichten:DateiVorschau.IstBild" Value="True">
+                                            <Setter TargetName="BRD_ZeileIconMarke" Property="Visibility" Value="Collapsed" />
+                                        </Trigger>
+
                                         <!--
                                             Noch nicht verglichen (reine Ordner-Auflistung nach dem
                                             Drop): Haken gesperrt, Gegenstück-Zeile ausgeblendet.
@@ -1899,19 +2453,20 @@
 
                         <!--
                             Übersicht: nach Ordner im Bestand gruppiert. Je Gruppe alle
-                            Dateien dieses Ordners, natürlich sortiert (Folge 2 vor
-                            Folge 10) — hier vorhanden mit Haken, fehlend blass. Danach,
+                            Dateien dieses Ordners, natürlich sortiert (Datei 2 vor
+                            Datei 10) — hier vorhanden mit Haken, fehlend blass. Danach,
                             was hier ohne Gegenstück liegt. Der Kopf zählt „6 von 12 hier",
                             die Kästchen zeigen, wo die Lücken sind.
                             
-                            Im Designer sichtbar, die Löschliste darunter dafür ausgeblendet
-                            (beide belegen dieselbe Fläche). Zum Ansehen der Löschliste
-                            d:Visibility hier und an LBX_ByteDubletten tauschen; die
-                            Beispieldaten sind gruppiert wie zur Laufzeit.
+                            Zur Laufzeit belegen beide Listen dieselbe Fläche, RBT_Löschliste
+                            und RBT_Übersicht schalten um. Im Designer stehen sie
+                            untereinander: oben die Löschliste (d:Height), darunter die
+                            Übersicht (d:Margin).
                         -->
                         <ListBox
                             x:Name="LBX_DublettenÜbersicht"
                             HorizontalContentAlignment="Stretch"
+                            d:Margin="0,415,0,0"
                             d:Visibility="Visible"
                             Background="Transparent"
                             BorderThickness="0"
@@ -2401,9 +2956,28 @@
                     Margin="12,0"
                     VerticalAlignment="Center"
                     FontSize="11"
-                    Foreground="Gray"
-                    Text="Gelöscht wird immer in den Papierkorb — nichts wird endgültig entfernt."
-                    TextTrimming="CharacterEllipsis" />
+                    TextTrimming="CharacterEllipsis">
+                    <!--
+                        Auf Netzlaufwerken, exFAT und dem Handy gibt es keinen Papierkorb.
+                        Dort warnt die Zeile, statt ein Zurückholen zu versprechen.
+                    -->
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="Gray" />
+                            <Setter Property="Text" Value="Gelöschtes lässt sich aus dem Papierkorb zurückholen." />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding DublettenOrdnerOhnePapierkorb}" Value="True">
+                                    <Setter Property="Text" Value="Hier gibt es keinen Papierkorb — gelöscht ist endgültig gelöscht." />
+                                    <Setter Property="Foreground" Value="#FFB45309" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IstDublettenOrdnerHandy}" Value="True">
+                                    <Setter Property="Text" Value="Auf dem Handy endgültig gelöscht — die Kopie kommt in den Papierkorb des PCs." />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
 
                 <StackPanel
                     x:Name="STP_AktionenRechts"
@@ -2420,9 +2994,20 @@
 
                     <Button
                         x:Name="BTN_MarkierteLoeschen"
-                        Command="{Binding CommandExecuteMarkierteLoeschenCommand}"
-                        Style="{StaticResource ButtonLöschen}"
-                        ToolTip="Markierte Duplikate in den Papierkorb verschieben">
+                        Command="{Binding CommandExecuteMarkierteLoeschenCommand}">
+                        <Button.Style>
+                            <Style BasedOn="{StaticResource ButtonLöschen}" TargetType="Button">
+                                <Setter Property="ToolTip" Value="Markierte Duplikate in den Papierkorb verschieben" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding DublettenOrdnerOhnePapierkorb}" Value="True">
+                                        <Setter Property="ToolTip" Value="Markierte Duplikate endgültig löschen – hier gibt es keinen Papierkorb" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IstDublettenOrdnerHandy}" Value="True">
+                                        <Setter Property="ToolTip" Value="Markierte Duplikate auf dem Handy endgültig löschen – die Kopien vom PC kommen in den Papierkorb" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
                         <StackPanel x:Name="STP_LoeschenInhalt" Orientation="Horizontal">
                             <TextBlock
                                 x:Name="IC_Loeschen"
@@ -2430,7 +3015,21 @@
                                 FontFamily="Segoe MDL2 Assets"
                                 FontSize="11"
                                 Text="&#xE74D;" />
-                            <TextBlock x:Name="TXT_Loeschen" Text="Markierte in den Papierkorb" />
+                            <TextBlock x:Name="TXT_Loeschen">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Text" Value="Markierte in den Papierkorb" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding DublettenOrdnerOhnePapierkorb}" Value="True">
+                                                <Setter Property="Text" Value="Markierte endgültig löschen" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IstDublettenOrdnerHandy}" Value="True">
+                                                <Setter Property="Text" Value="Markierte auf dem Handy löschen" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </StackPanel>
                     </Button>
                 </StackPanel>

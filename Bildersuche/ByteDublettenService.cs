@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -44,6 +43,14 @@ namespace TestImage.Bildersuche
             /// <summary>Dauer der Lesephase.</summary>
             internal TimeSpan Dauer { get; set; }
 
+            /// <summary>
+            /// Mittlere Rate der Lesephase — null, wenn nichts gelesen wurde oder sie unter
+            /// einer Sekunde dauerte: Dann wäre die Zahl reines Rauschen.
+            /// </summary>
+            internal double? MbProSekunde => GelesenBytes <= 0 || Dauer.TotalSeconds < 1
+                ? null
+                : GelesenBytes / 1024.0 / 1024.0 / Dauer.TotalSeconds;
+
             /// <summary>Fertiger Zusatz für die Statuszeile — leer bei zu kurzen Läufen.</summary>
             internal string Text { get; set; } = string.Empty;
 
@@ -75,11 +82,22 @@ namespace TestImage.Bildersuche
             /// </summary>
             internal IReadOnlyList<string> AlleKandidaten { get; set; } = Array.Empty<string>();
 
+            /// <summary>
+            /// Dateien, zu denen im Bestand eine gleichnamige, gleich grosse mit anderem
+            /// Inhalt liegt. Keine Dubletten und deshalb nicht unter den Treffern.
+            /// </summary>
+            internal IReadOnlyList<ByteDublettenTreffer> Abweichende { get; set; } = Array.Empty<ByteDublettenTreffer>();
+
             /// <summary>Die Dateien hinter <see cref="ReferenzDateien"/> — für die Lücken der Übersicht.</summary>
             internal IReadOnlyList<string> AlleReferenzen { get; set; } = Array.Empty<string>();
         }
 
-        private static readonly string[] Bildendungen =
+        /// <summary>
+        /// Was ohne „alle Dateitypen" als Bild zählt. Internal, weil der Handy-Spiegel
+        /// (<see cref="HandySpiegel"/>) nach derselben Liste kopiert — sonst holte er
+        /// Videos vom Handy, die die Suche danach gar nicht ansieht.
+        /// </summary>
+        internal static readonly string[] Bildendungen =
             { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp" };
 
         /// <summary>
@@ -88,13 +106,13 @@ namespace TestImage.Bildersuche
         /// 4 MB statt 1 MB wegen der Netzlaufwerke: Über SMB kostet jeder Leseauftrag
         /// eine Umlaufzeit, und bei einer 1,5-GB-Videodatei sind das mit 1-MB-Blöcken
         /// 1500 Umläufe statt 375. Für kleine Dateien ändert sich nichts – der Puffer
-        /// kommt aus dem ArrayPool und wird nur so weit gefüllt, wie die Datei reicht.
+        /// wird nur so weit gefüllt, wie die Datei reicht.
         /// </summary>
         private const int LeseBlock = 4 * 1024 * 1024;
 
         /// <summary>
         /// Untergrenze für den Lesepuffer. Kleine Dateien bekommen keinen 4-MB-Puffer:
-        /// Der ArrayPool hält geliehene Puffer für spätere Läufe vor, und bei einem Leser
+        /// Der Vorrat hält geliehene Puffer bis zum Ende des Laufs, und bei einem Leser
         /// je Kern (im Byte-Vergleich zwei Puffer je Leser) blieben sonst auf einem
         /// 16-Kern-Rechner über 100 MB belegt, nur um lauter 30-KB-Bilder zu lesen.
         /// </summary>
@@ -120,22 +138,7 @@ namespace TestImage.Bildersuche
             => (int)Math.Clamp(
                 dateiGroesse, KleinsterBlock, grosseBloecke ? GrosserLeseBlock : LeseBlock);
 
-        /// <summary>
-        /// Eigener Vorrat für die grossen Blöcke.
-        ///
-        /// Der gemeinsame <see cref="ArrayPool{T}.Shared"/> hält nur Puffer bis 1 MB vor;
-        /// alles darüber legt er bei jedem Ausleihen neu an und wirft es beim Zurückgeben
-        /// weg. Bei 16-MB-Blöcken wären das je Vergleich zwei frische Brocken auf dem
-        /// Haufen für grosse Objekte — genau die Sorte Müll, die sich schlecht aufräumen
-        /// lässt. Vier Stück reichen: So viele Puffer sind nie gleichzeitig unterwegs,
-        /// denn grosse Blöcke gibt es nur bei einem einzigen Leser (zwei Puffer).
-        /// </summary>
-        private static readonly ArrayPool<byte> GrossPuffer =
-            ArrayPool<byte>.Create(GrosserLeseBlock, 4);
-
-        /// <summary>Passender Puffervorrat zur Blockgrösse.</summary>
-        private static ArrayPool<byte> PufferVorrat(int block)
-            => block > 1024 * 1024 ? GrossPuffer : ArrayPool<byte>.Shared;
+        private const string GrundNetz = "Netzfreigabe";
 
         /// <summary>
         /// Gleichzeitige Leser auf Netzlaufwerken. Mehr bremsen dort, statt zu nützen:
@@ -171,7 +174,7 @@ namespace TestImage.Bildersuche
 
         /// <summary>Über so viele Millisekunden wird die laufend angezeigte Leserate
         /// gemittelt — lang genug gegen das Zittern, kurz genug für einen Einbruch.</summary>
-        private const int RateFensterMs = 3000;
+        internal const int RateFensterMs = 3000;
 
         /// <summary>Anteil einer Datei am Gesamtfortschritt (Bytes, mindestens der Sockel).</summary>
         private static long Gewicht(long groesse) => Math.Max(groesse, MindestGewicht);
@@ -211,7 +214,7 @@ namespace TestImage.Bildersuche
             // Liegt eine der beiden Seiten im Netz, gilt die kleinere Leserzahl für den
             // ganzen Lauf — die Netzseite ist ohnehin die Bremse.
             if (IstNetzpfad(dublettenOrdner) || referenzOrdner.Any(IstNetzpfad))
-                return (Math.Min(NetzParallel, kerne), false, "Netzfreigabe");
+                return (Math.Min(NetzParallel, kerne), false, GrundNetz);
 
             bool drehendePlatte =
                 Laufwerkskunde.BestimmeGeraet(dublettenOrdner) is { Bekannt: true, DrehendePlatte: true }
@@ -511,6 +514,10 @@ namespace TestImage.Bildersuche
             // still, während der Balken läuft.
             int basisInArbeit = 0;
 
+            // Nach dem eigentlichen Vergleich: Gleichnamige mit anderem Inhalt werden
+            // noch einmal ganz gelesen.
+            bool nachprüfung = false;
+
             var meldeUhr = Stopwatch.StartNew();
             long letzteMeldungMs = -MeldeAbstandMs;
 
@@ -551,7 +558,8 @@ namespace TestImage.Bildersuche
                 int basisLaufend = Volatile.Read(ref basisInArbeit);
 
                 string zusatz =
-                    laufend > 0 ? $" ({laufend} in Arbeit)"
+                    Volatile.Read(ref nachprüfung) ? " (abweichende Dateien werden genau verglichen)"
+                    : laufend > 0 ? $" ({laufend} in Arbeit)"
                     : basisLaufend > 0 ? " (Referenzbestand wird gelesen)"
                     : string.Empty;
 
@@ -597,6 +605,11 @@ namespace TestImage.Bildersuche
             // Ende gemeldet, damit sie nicht unbemerkt aus der Prüfung fallen.
             var nichtLesbar = new ConcurrentBag<string>();
 
+            // Dateien, die das Laufwerk nur über den Zwischenspeicher hergab. Sie sind
+            // verglichen, aber nicht nachweislich von der Platte gelesen.
+            var nichtDirekt = new ConcurrentBag<string>();
+            var vorrat = new DirektLeser.Vorrat();
+
             var treffersammlung = new ConcurrentBag<ByteDublettenTreffer>();
 
             // --- Stufe 2a: eindeutige Grössengruppen direkt vergleichen ---
@@ -613,7 +626,7 @@ namespace TestImage.Bildersuche
                     {
                         if (await SindByteGleichAsync(
                                 basisDatei, kandidat.Datei, 2 * Gewicht(groesse), groesse,
-                                plan.GrosseBloecke, nichtLesbar, melde, ct))
+                                plan.GrosseBloecke, vorrat, nichtDirekt, nichtLesbar, melde, ct))
                         {
                             treffersammlung.Add(new ByteDublettenTreffer
                             {
@@ -648,7 +661,7 @@ namespace TestImage.Bildersuche
                     {
                         var hash = await BerechneHashAsync(
                             datei, Gewicht(eintrag.Groesse), 0,
-                            plan.GrosseBloecke, nichtLesbar, melde, ct);
+                            plan.GrosseBloecke, vorrat, nichtDirekt, nichtLesbar, melde, ct);
 
                         if (hash != null)
                         {
@@ -677,7 +690,7 @@ namespace TestImage.Bildersuche
                     {
                         var hash = await BerechneHashAsync(
                             kandidat.Datei, Gewicht(groesse), groesse,
-                            plan.GrosseBloecke, nichtLesbar, melde, ct);
+                            plan.GrosseBloecke, vorrat, nichtDirekt, nichtLesbar, melde, ct);
 
                         // Zählt der Name mit, steckt er auch im Hash-Schlüssel: Sonst fänden
                         // sich über den reinen Inhalts-Hash wieder Dateien beliebigen Namens.
@@ -701,10 +714,14 @@ namespace TestImage.Bildersuche
                             }
 
                             // Gleiche Grösse und gleicher SHA-256: Der Inhalt ist damit
-                            // identisch, alle Einträge der Liste sind gleichwertig. Die
-                            // erste genügt — eine Zuordnung reicht, damit die Dublette
-                            // weg kann.
-                            var basisDatei = schnappschuss.FirstOrDefault();
+                            // identisch, zum Löschen genügt jeder Eintrag der Liste. Genommen
+                            // wird der mit der ähnlichsten Ablage: Liegt dieselbe Datei
+                            // mehrfach im Bestand, zeigt der Treffer so auf die Kopie des
+                            // eigenen Ordners, und eine 1:1-Kopie ist als solche erkennbar.
+                            var basisDatei = schnappschuss
+                                .OrderByDescending(b => GemeinsamesPfadende(b, kandidat.Datei))
+                                .ThenBy(b => b, StringComparer.OrdinalIgnoreCase)
+                                .FirstOrDefault();
                             if (basisDatei != null)
                             {
                                 treffersammlung.Add(new ByteDublettenTreffer
@@ -730,6 +747,61 @@ namespace TestImage.Bildersuche
                 .ThenBy(t => t.DublettenDateiName, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
+            // --- Stufe 3: gleicher Name, gleiche Grösse, anderer Inhalt ---
+            //
+            // So sieht eine Kopie aus, bei der unterwegs etwas schiefging. Ohne diese Stufe
+            // zählte sie nur als „ohne Gegenstück", genau wie eine Datei, die drüben fehlt.
+            // Ganz gelesen wird sie noch einmal, weil der Vergleich oben beim ersten
+            // Unterschied aufhört und das Muster der Unterschiede die Ursache verrät.
+            var erledigteKandidaten = treffer.Select(t => t.DublettenDatei)
+                .Concat(nichtLesbar)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            // Im Hintergrund: Bei tausenden gleichnamigen Dateien wird viel verglichen.
+            var verdächtige = await Task.Run(
+                () => FindeVerdächtige(
+                    kandidaten, erledigteKandidaten, basisNachSchluessel, basisDateien, vergleichsDateien,
+                    dublettenOrdner, referenzOrdner, token),
+                token);
+
+            if (verdächtige.Count > 0)
+            {
+                Volatile.Write(ref nachprüfung, true);
+                var abweichende = new ConcurrentBag<ByteDublettenTreffer>();
+
+                await Parallel.ForEachAsync(
+                    verdächtige,
+                    new ParallelOptions { MaxDegreeOfParallelism = leserParallel, CancellationToken = token },
+                    async (paar, ct) =>
+                    {
+                        var abweichung = await MissAbweichungAsync(
+                            paar.Referenz, paar.Datei, plan.GrosseBloecke, vorrat, melde, ct);
+
+                        if (abweichung is null)
+                        {
+                            nichtLesbar.Add(paar.Datei);
+                            return;
+                        }
+
+                        abweichende.Add(new ByteDublettenTreffer
+                        {
+                            ReferenzDatei = paar.Referenz,
+                            DublettenDatei = paar.Datei,
+                            GroesseBytes = paar.Groesse,
+                            ReferenzGroesseBytes = paar.Groesse,
+                            Abweichung = abweichung,
+                            IstMarkiert = false
+                        });
+                    });
+
+                if (protokoll is not null)
+                {
+                    protokoll.Abweichende = abweichende
+                        .OrderBy(t => t.DublettenDatei, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                }
+            }
+
             // Gesperrte Dateien ausdrücklich benennen: Sie wurden NICHT geprüft und
             // könnten sehr wohl Duplikate sein — ein zweiter Lauf findet sie meist.
             var uebergangeneListe = nichtLesbar.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -747,7 +819,8 @@ namespace TestImage.Bildersuche
             long geholt = Interlocked.Read(ref echtGelesen);
             TimeSpan lesedauer = meldeUhr.Elapsed;
             var leistung = Leseleistung(
-                geholt, lesedauer, plan, direktKandidaten.Count, hashKandidaten.Count);
+                geholt, lesedauer, plan, direktKandidaten.Count, hashKandidaten.Count,
+                nichtDirekt.Distinct(StringComparer.OrdinalIgnoreCase).Count());
 
             if (protokoll is not null)
             {
@@ -1055,27 +1128,6 @@ namespace TestImage.Bildersuche
         }
 
         /// <summary>
-        /// Öffnet eine Datei zum blockweisen Durchlesen.
-        ///
-        /// <c>SequentialScan</c> sagt dem Cache-Manager, dass die Datei von vorn bis
-        /// hinten gelesen und danach nicht mehr gebraucht wird: Er liest vor und wirft
-        /// Gelesenes gleich wieder weg, statt den Cache mit Gigabytes zu fluten, die
-        /// niemand mehr anschaut.
-        ///
-        /// Die interne Pufferung des FileStreams ist abgeschaltet (<c>bufferSize: 1</c>).
-        /// Sie brächte hier nichts – gelesen wird ohnehin in 4-MB-Blöcken in einen
-        /// eigenen Puffer – und kostete je Block eine zusätzliche Kopie.
-        ///
-        /// <c>FileShare.ReadWrite</c> bleibt: Dateien, die ein anderes Programm gerade
-        /// offen hat, sollen trotzdem geprüft werden können.
-        /// </summary>
-        private static FileStream OeffneZumLesen(string datei)
-            => new FileStream(
-                datei, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
-                bufferSize: 1,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
-
-        /// <summary>
         /// True, wenn der Pfad auf einer Netzfreigabe liegt – als UNC-Pfad
         /// (<c>\\rechner\freigabe</c>) oder über einen verbundenen Laufwerksbuchstaben.
         /// Im Zweifel false: Lieber mit voller Leserzahl arbeiten, als lokal ohne Grund
@@ -1106,29 +1158,6 @@ namespace TestImage.Bildersuche
         }
 
         /// <summary>
-        /// Liest den Puffer möglichst voll. Ein einzelnes ReadAsync darf weniger liefern
-        /// als angefordert; ohne dieses Nachfassen liefen die beiden Dateien im Vergleich
-        /// gegeneinander versetzt und gälten fälschlich als ungleich.
-        /// </summary>
-        private static async Task<int> LiesBlockAsync(
-            FileStream strom, byte[] puffer, int laenge, CancellationToken token)
-        {
-            int gefuellt = 0;
-
-            while (gefuellt < laenge)
-            {
-                int gelesen = await strom.ReadAsync(puffer.AsMemory(gefuellt, laenge - gefuellt), token);
-
-                if (gelesen == 0)
-                    break;
-
-                gefuellt += gelesen;
-            }
-
-            return gefuellt;
-        }
-
-        /// <summary>
         /// SHA-256 der Datei, blockweise gelesen und blockweise gemeldet — so bewegt auch
         /// eine einzelne sehr grosse Datei den Fortschrittsbalken.
         ///
@@ -1140,6 +1169,7 @@ namespace TestImage.Bildersuche
         /// </summary>
         private static async Task<string?> BerechneHashAsync(
             string datei, long budget, long dublettenBudget, bool grosseBloecke,
+            DirektLeser.Vorrat vorrat, ConcurrentBag<string> nichtDirekt,
             ConcurrentBag<string>? nichtLesbar,
             Action<long, long, long>? melde, CancellationToken token)
         {
@@ -1156,26 +1186,27 @@ namespace TestImage.Bildersuche
 
                     try
                     {
-                        using var stream = OeffneZumLesen(datei);
+                        using var leser = new DirektLeser(datei);
 
                         using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
-                        int block = BlockGroesse(stream.Length, grosseBloecke);
-                        var vorrat = PufferVorrat(block);
-                        var puffer = vorrat.Rent(block);
+                        var puffer = vorrat.Leihe(BlockGroesse(leser.Länge, grosseBloecke));
                         try
                         {
                             int gelesen;
-                            while ((gelesen = await LiesBlockAsync(stream, puffer, block, token)) > 0)
+                            while ((gelesen = await leser.LiesBlockAsync(puffer, token)) > 0)
                             {
-                                hasher.AppendData(puffer, 0, gelesen);
+                                hasher.AppendData(puffer.Speicher.Span[..gelesen]);
                                 konto.Bucht(gelesen, zaehltZurDublettenSeite ? gelesen : 0, gelesen);
                             }
                         }
                         finally
                         {
-                            vorrat.Return(puffer);
+                            vorrat.Zurück(puffer);
                         }
+
+                        if (!leser.Direkt)
+                            nichtDirekt.Add(datei);
 
                         return Convert.ToHexString(hasher.GetHashAndReset());
                     }
@@ -1222,6 +1253,7 @@ namespace TestImage.Bildersuche
         /// <param name="dublettenBudget">Grösse von <paramref name="b"/>, die angezeigte Menge.</param>
         private static async Task<bool> SindByteGleichAsync(
             string a, string b, long budget, long dublettenBudget, bool grosseBloecke,
+            DirektLeser.Vorrat vorrat, ConcurrentBag<string> nichtDirekt,
             ConcurrentBag<string>? nichtLesbar,
             Action<long, long, long>? melde, CancellationToken token)
         {
@@ -1235,16 +1267,15 @@ namespace TestImage.Bildersuche
 
                     try
                     {
-                        using var stromA = OeffneZumLesen(a);
-                        using var stromB = OeffneZumLesen(b);
+                        using var leserA = new DirektLeser(a);
+                        using var leserB = new DirektLeser(b);
 
-                        if (stromA.Length != stromB.Length)
+                        if (leserA.Länge != leserB.Länge)
                             return false;
 
-                        int block = BlockGroesse(stromA.Length, grosseBloecke);
-                        var vorrat = PufferVorrat(block);
-                        var pufferA = vorrat.Rent(block);
-                        var pufferB = vorrat.Rent(block);
+                        int block = BlockGroesse(leserA.Länge, grosseBloecke);
+                        var pufferA = vorrat.Leihe(block);
+                        var pufferB = vorrat.Leihe(block);
 
                         try
                         {
@@ -1257,8 +1288,8 @@ namespace TestImage.Bildersuche
                                 // kommen. Task.WhenAll wird bewusst genutzt: Es wartet
                                 // beide Aufträge ab, auch wenn der erste scheitert –
                                 // sonst bliebe die Ausnahme des zweiten unbeobachtet.
-                                var auftragA = LiesBlockAsync(stromA, pufferA, block, token);
-                                var auftragB = LiesBlockAsync(stromB, pufferB, block, token);
+                                var auftragA = leserA.LiesBlockAsync(pufferA, token);
+                                var auftragB = leserB.LiesBlockAsync(pufferB, token);
 
                                 await Task.WhenAll(auftragA, auftragB);
 
@@ -1273,16 +1304,23 @@ namespace TestImage.Bildersuche
                                     return false;
 
                                 if (gelesenA == 0)
-                                    return true;   // beide gleichzeitig am Ende
+                                {
+                                    if (!leserA.Direkt)
+                                        nichtDirekt.Add(a);
+                                    if (!leserB.Direkt)
+                                        nichtDirekt.Add(b);
 
-                                if (!pufferA.AsSpan(0, gelesenA).SequenceEqual(pufferB.AsSpan(0, gelesenB)))
+                                    return true;   // beide gleichzeitig am Ende
+                                }
+
+                                if (!pufferA.Speicher.Span[..gelesenA].SequenceEqual(pufferB.Speicher.Span[..gelesenB]))
                                     return false;
                             }
                         }
                         finally
                         {
-                            vorrat.Return(pufferA);
-                            vorrat.Return(pufferB);
+                            vorrat.Zurück(pufferA);
+                            vorrat.Zurück(pufferB);
                         }
                     }
                     catch (OperationCanceledException)
@@ -1316,24 +1354,187 @@ namespace TestImage.Bildersuche
         }
 
         /// <summary>
+        /// Sucht zu den Kandidaten ohne Dublette das Gegenstück, von dem sie eine
+        /// beschädigte Kopie sein könnten: gleicher Name, gleiche Grösse.
+        ///
+        /// Das allein genügt nur bei Namen, die auf jeder Seite einmal vorkommen. Heisst in
+        /// jedem Auftragsordner eine Datei „stkl.xls", sind zwei davon leicht zufällig
+        /// gleich gross und haben trotzdem nichts miteinander zu tun. Dort zählt zusätzlich
+        /// die Ablage, siehe <see cref="GehörtZusammen"/>.
+        /// </summary>
+        private static List<(string Referenz, string Datei, long Groesse)> FindeVerdächtige(
+            List<(string Datei, Vergleichsschluessel Schluessel)> kandidaten,
+            HashSet<string> erledigt,
+            Dictionary<Vergleichsschluessel, List<string>> basisNachSchluessel,
+            List<string> basisDateien, List<string> vergleichsDateien,
+            string dublettenOrdner, IReadOnlyList<string> referenzOrdner,
+            CancellationToken token)
+        {
+            var verdächtige = new List<(string Referenz, string Datei, long Groesse)>();
+
+            var offen = kandidaten
+                .Where(k => k.Schluessel.Groesse > 0 && !erledigt.Contains(k.Datei))
+                .ToList();
+
+            if (offen.Count == 0)
+                return verdächtige;
+
+            var basisNachName = basisDateien.ToLookup(d => Path.GetFileName(d), StringComparer.OrdinalIgnoreCase);
+            var dublettenNachName = vergleichsDateien.ToLookup(d => Path.GetFileName(d), StringComparer.OrdinalIgnoreCase);
+            var kandidatenGrösse = kandidaten.ToDictionary(
+                k => k.Datei, k => k.Schluessel.Groesse, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var (datei, schluessel) in offen)
+            {
+                token.ThrowIfCancellationRequested();
+
+                string name = Path.GetFileName(datei);
+                var gleichGross = basisNachSchluessel[schluessel]
+                    .Where(b => string.Equals(Path.GetFileName(b), name, StringComparison.OrdinalIgnoreCase))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                string? gegenüber = gleichGross
+                    .Where(b => !erledigt.Contains(b))
+                    .OrderByDescending(b => GemeinsamesPfadende(b, datei))
+                    .ThenBy(b => b, StringComparer.OrdinalIgnoreCase)
+                    .FirstOrDefault();
+
+                if (gegenüber is null)
+                    continue;
+
+                var drüben = basisNachName[name];
+                var hier = dublettenNachName[name];
+
+                bool nameEinmalig = !drüben.Skip(1).Any() && !hier.Skip(1).Any();
+
+                if (!nameEinmalig)
+                {
+                    // Derselbe Platz unter beiden Startordnern — auch wenn diese selbst
+                    // verschieden heissen.
+                    string platz = Path.GetRelativePath(dublettenOrdner, datei);
+                    string? amSelbenPlatz = referenzOrdner
+                        .Where(o => !string.IsNullOrWhiteSpace(o))
+                        .Select(o => Path.Combine(o, platz))
+                        .FirstOrDefault(p => gleichGross.Contains(p) && !erledigt.Contains(p));
+
+                    if (amSelbenPlatz is not null)
+                    {
+                        gegenüber = amSelbenPlatz;
+                    }
+                    else if (!GehörtZusammen(datei, gegenüber, drüben, gleichGross.Contains)
+                             || !GehörtZusammen(gegenüber, datei, hier,
+                                 d => kandidatenGrösse.TryGetValue(d, out long g) && g == schluessel.Groesse))
+                    {
+                        continue;
+                    }
+                }
+
+                verdächtige.Add((gegenüber, datei, schluessel.Groesse));
+            }
+
+            return verdächtige;
+        }
+
+        /// <summary>
+        /// True, wenn <paramref name="partner"/> der Ablage nach das Gegenstück zu
+        /// <paramref name="datei"/> ist: Der Ordner darüber heisst gleich, und keine andere
+        /// gleichnamige Datei passt ebenso gut.
+        ///
+        /// Der zweite Teil fängt Ordner, die überall gleich heissen („Auftrag_1\Listen",
+        /// „Auftrag_2\Listen" …). Gleich grosse stören dabei nicht: So sehen mehrere
+        /// Sicherungen desselben Ordners aus.
+        /// </summary>
+        private static bool GehörtZusammen(
+            string datei, string partner, IEnumerable<string> gleichnamige, Func<string, bool> istGleichGross)
+        {
+            int nähe = GemeinsamesPfadende(datei, partner);
+
+            return nähe >= 2
+                   && gleichnamige.All(g => GemeinsamesPfadende(datei, g) < nähe || istGleichGross(g));
+        }
+
+        /// <summary>
+        /// Liest beide Dateien ganz und hält fest, worin sie sich unterscheiden. Null, wenn
+        /// eine nicht lesbar ist oder sich inzwischen geändert hat.
+        /// </summary>
+        private static async Task<InhaltsAbweichung?> MissAbweichungAsync(
+            string a, string b, bool grosseBloecke, DirektLeser.Vorrat vorrat,
+            Action<long, long, long> melde, CancellationToken token)
+        {
+            try
+            {
+                using var leserA = new DirektLeser(a);
+                using var leserB = new DirektLeser(b);
+
+                if (leserA.Länge != leserB.Länge)
+                    return null;
+
+                var abweichung = new InhaltsAbweichung();
+                int block = BlockGroesse(leserA.Länge, grosseBloecke);
+                var pufferA = vorrat.Leihe(block);
+                var pufferB = vorrat.Leihe(block);
+
+                try
+                {
+                    while (true)
+                    {
+                        var auftragA = leserA.LiesBlockAsync(pufferA, token);
+                        var auftragB = leserB.LiesBlockAsync(pufferB, token);
+                        await Task.WhenAll(auftragA, auftragB);
+
+                        int gelesen = auftragA.Result;
+                        if (gelesen != auftragB.Result)
+                            return null;
+
+                        if (gelesen == 0)
+                            return abweichung;
+
+                        abweichung.Nimm(pufferA.Speicher.Span[..gelesen], pufferB.Speicher.Span[..gelesen]);
+                        melde(0, 0, 2L * gelesen);
+                    }
+                }
+                finally
+                {
+                    vorrat.Zurück(pufferA);
+                    vorrat.Zurück(pufferB);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
         /// Was der Lauf von den Datenträgern geholt hat, wie schnell, und mit welchem
         /// Leseplan. Ohne diese Zeile lässt sich nicht beurteilen, ob eine Suche lange
         /// gedauert hat, weil viel zu lesen war, oder weil schlecht gelesen wurde.
         /// </summary>
         private static (string Zeile, string Auskunft) Leseleistung(
             long gelesen, TimeSpan dauer, (int Leser, bool GrosseBloecke, string Grund) plan,
-            int direkt, int ueberHash)
+            int direkt, int ueberHash, int nichtDirekt)
         {
+            // Unabhängig von der Dauer: Diese Einschränkung gilt auch für kurze Läufe.
+            string zwischenspeicher = nichtDirekt == 0
+                ? string.Empty
+                : $" — {nichtDirekt} Datei(en) nur über den Arbeitsspeicher lesbar, dort ist die Platte nicht geprüft";
+
             // Unter einer Sekunde ist die Rate reines Rauschen.
             if (gelesen <= 0 || dauer.TotalSeconds < 1)
-                return (string.Empty, string.Empty);
+                return (zwischenspeicher, string.Empty);
 
             double mbProSekunde = gelesen / 1024.0 / 1024.0 / dauer.TotalSeconds;
             int block = (plan.GrosseBloecke ? GrosserLeseBlock : LeseBlock) / (1024 * 1024);
 
-            string zeile = $" — {GroesseText(gelesen)} gelesen in {Zeitspanne(dauer)}"
+            // Bei einer Netzfreigabe endet die Zusage an der Leitung: Ob das NAS die Datei
+            // von seiner Platte oder aus seinem Speicher schickt, sieht man hier nicht.
+            bool netz = plan.Grund == GrundNetz;
+            string woher = netz || nichtDirekt > 0 ? "gelesen" : "direkt vom Laufwerk gelesen";
+
+            string zeile = $" — {GroesseText(gelesen)} {woher} in {Zeitspanne(dauer)}"
                            + $", {mbProSekunde:0} MB/s"
-                           + $" (par. {plan.Leser}, {direkt + ueberHash} ges.)";
+                           + $" (par. {plan.Leser}, {direkt + ueberHash} ges.)"
+                           + zwischenspeicher;
 
             // Der Grund gehört nicht in die Zeile, aber auch nicht weg: Welcher Weg den
             // Lauf getragen hat, ordnet eine schwache Rate zu. Der Direktvergleich ist
@@ -1342,7 +1543,10 @@ namespace TestImage.Bildersuche
             string auskunft =
                 $"Leseplan: {plan.Leser} gleichzeitig, {block}-MB-Blöcke — {plan.Grund}."
                 + $"\n{direkt} direkt verglichen, {ueberHash} über Prüfsumme."
-                + $"\n{GroesseText(gelesen)} gelesen in {Zeitspanne(dauer)}, {mbProSekunde:0} MB/s.";
+                + $"\n{GroesseText(gelesen)} gelesen in {Zeitspanne(dauer)}, {mbProSekunde:0} MB/s."
+                + (netz
+                    ? "\nOhne den Arbeitsspeicher dieses PCs. Das Netzlaufwerk kann Dateien aber aus seinem eigenen Speicher schicken."
+                    : string.Empty);
 
             return (zeile, auskunft);
         }
@@ -1352,7 +1556,7 @@ namespace TestImage.Bildersuche
         /// <see cref="Dispose"/> kommt garantiert kein Schlag mehr — ein laufender wird
         /// abgewartet. Ein blosses Timer.Dispose sichert das nicht zu.
         /// </summary>
-        private sealed class Taktgeber : IDisposable
+        internal sealed class Taktgeber : IDisposable
         {
             private readonly object _sperre = new();
             private readonly Action _schlag;
@@ -1394,6 +1598,26 @@ namespace TestImage.Bildersuche
             => bytes >= 1024L * 1024 * 1024
                 ? $"{bytes / 1024.0 / 1024.0 / 1024.0:0.00} GB"
                 : $"{bytes / 1024.0 / 1024.0:0.0} MB";
+
+        /// <summary>
+        /// Wie viele Pfadteile zweier Dateien von hinten übereinstimmen: Dateiname,
+        /// Unterordner, dessen Elternordner …
+        /// </summary>
+        private static int GemeinsamesPfadende(string a, string b)
+        {
+            int gleich = 0;
+
+            for (int i = 1; i <= a.Length && i <= b.Length; i++)
+            {
+                if (char.ToUpperInvariant(a[^i]) != char.ToUpperInvariant(b[^i]))
+                    break;
+
+                if (a[^i] == '\\')
+                    gleich++;
+            }
+
+            return gleich;
+        }
 
         private static string NormalisiereOrdner(string ordner)
         {

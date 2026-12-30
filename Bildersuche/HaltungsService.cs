@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -22,7 +23,9 @@ namespace TestImage.Bildersuche
     /// Freiwillig wie YOLOX: Fehlt <c>models\rtmpose-m_body7.onnx</c> oder der
     /// Personen-Erkenner, ist <see cref="Verfuegbar"/> false. Ebenso freiwillig ist
     /// <c>models\rtmpose-l_body7.onnx</c> für die zweite Stufe (<see cref="BrauchtGrossesModell"/>);
-    /// ohne sie bleibt es bei RTMPose-m.
+    /// ohne sie bleibt es bei RTMPose-m. Mit dem Haltungs-Plugin
+    /// (<see cref="HaltungsPluginDienst"/>) setzt RTMPose-l jede Figur, in einem einzigen
+    /// Durchlauf (<see cref="Pruefe"/>).
     /// </summary>
     public sealed class HaltungsService : IDisposable
     {
@@ -181,15 +184,21 @@ namespace TestImage.Bildersuche
             IProgress<(int Fertig, int Gesamt)>? fortschritt,
             CancellationToken abbruch,
             bool speichern = true)
-            => HoleHaltungen(pfade, fortschritt, abbruch, out _, speichern);
+            => HoleHaltungen(pfade, fortschritt, abbruch, out _, speichern, nachholen: false);
 
         /// <param name="neuBestimmt">Wie viele Bilder dabei neu gerechnet wurden.</param>
+        /// <param name="nachholen">
+        /// True rechnet auch Einträge neu, denen RTMPose-l fehlt (<see cref="FehltGrossesModell"/>).
+        /// Nur für die Phase beim Indexieren; eine Suche soll darauf nicht warten.
+        /// </param>
         private Dictionary<string, IReadOnlyList<Haltung>> HoleHaltungen(
             IReadOnlyList<string> pfade,
             IProgress<(int Fertig, int Gesamt)>? fortschritt,
             CancellationToken abbruch,
             out int neuBestimmt,
-            bool speichern = true)
+            bool speichern,
+            bool nachholen,
+            BildmassSammler? masse = null)
         {
             neuBestimmt = 0;
             var antwort = new Dictionary<string, IReadOnlyList<Haltung>>(StringComparer.OrdinalIgnoreCase);
@@ -214,8 +223,10 @@ namespace TestImage.Bildersuche
                     continue;
 
                 var eintrag = Finde(info);
-                if (eintrag is null)
+                if (eintrag is null || (nachholen && FehltGrossesModell(eintrag)))
                     offen.Add((pfad, info, null));
+                else if (eintrag.Unlesbar)
+                    continue; // kein Bild, bis sich die Datei ändert — siehe MerkeUnlesbar
                 else if (eintrag.Breite <= 0)
                     offen.Add((pfad, info, eintrag));
                 else
@@ -238,8 +249,9 @@ namespace TestImage.Bildersuche
             int neuGerechnet = 0;
             try
             {
+                // Einzeln der Reihe nach ausgegeben, siehe ImageIndex.IndexFolder.
                 Parallel.ForEach(
-                    offen,
+                    Partitioner.Create(offen, EnumerablePartitionerOptions.NoBuffering),
                     new ParallelOptions
                     {
                         MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount),
@@ -249,15 +261,23 @@ namespace TestImage.Bildersuche
                     {
                         bool neu = o.Vorhanden is null;
 
+                        // Beim Blättern mit „Haltung zeigen" kann das Bild seit dem Vorlauf
+                        // schon bestimmt sein — dann nicht noch einmal rechnen.
+                        var inzwischen = reihe && neu ? Finde(o.Info) : null;
+                        if (inzwischen is { Unlesbar: true } || (nachholen && inzwischen is not null && FehltGrossesModell(inzwischen)))
+                            inzwischen = null;
+
                         // Nur das Rechnen läuft gesenkt, nicht das Sammeln und Speichern
                         // danach — die halten Sperren, auf die ein Klick warten könnte.
                         HaltungsEintrag? eintrag;
+                        Dateimass mass = default;
                         var prioritaet = Thread.CurrentThread.Priority;
                         if (reihe)
                             Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
                         try
                         {
-                            eintrag = neu ? Pruefe(o.Pfad, o.Info, reihe, abbruch: abbruch) : o.Vorhanden;
+                            eintrag = inzwischen
+                                ?? (neu ? Pruefe(o.Pfad, o.Info, reihe, abbruch: abbruch, gelesen: m => mass = m) : o.Vorhanden);
                         }
                         finally
                         {
@@ -265,17 +285,26 @@ namespace TestImage.Bildersuche
                                 Thread.CurrentThread.Priority = prioritaet;
                         }
 
-                        bool zuSpeichern = neu ? eintrag is not null : ErgaenzeSeiten(o.Pfad, o.Vorhanden!);
+                        // Auch ein frisch vermerktes unlesbares Bild gehört gespeichert, sonst
+                        // versuchte es der nächste Lauf wieder.
+                        bool zuSpeichern = neu
+                            ? eintrag is not null || Finde(o.Info) is { Unlesbar: true }
+                            : ErgaenzeSeiten(o.Pfad, o.Vorhanden!);
 
                         bool zwischenSpeichern;
                         lock (sammelSperre)
                         {
                             if (eintrag is not null)
-                                antwort[o.Pfad] = ZuHaltungen(eintrag, frisch: neu);
+                                antwort[o.Pfad] = ZuHaltungen(eintrag, frisch: neu && inzwischen is null);
                             if (zuSpeichern)
                                 geaendert.Add(o.Info.DirectoryName!);
                             if (neu)
                                 neuGerechnet++;
+
+                            // Zusammen mit dem Fortschritt, damit im Verlauf Tempo und Grösse
+                            // desselben Bildes an derselben Stelle stehen.
+                            if (eintrag is not null)
+                                masse?.Melde(mass, eintrag.Personen.Count);
 
                             fertig++;
                             fortschritt?.Report((fertig, offen.Count));
@@ -315,15 +344,21 @@ namespace TestImage.Bildersuche
         /// Haltungen für alle Bilder eines Ordners, soweit sie noch fehlen — die Phase nach
         /// dem Indexieren. Liefert die Zahl der neu bestimmten Bilder.
         /// </summary>
-        public int BestimmeOrdner(string ordner, IProgress<(int Fertig, int Gesamt)>? fortschritt, CancellationToken abbruch)
+        /// <param name="masse">Zählt Grösse und Figuren der neu gerechneten Bilder mit, für den Verlauf.</param>
+        public int BestimmeOrdner(
+            string ordner,
+            IProgress<(int Fertig, int Gesamt)>? fortschritt,
+            CancellationToken abbruch,
+            BildmassSammler? masse = null)
         {
-            HoleHaltungen(WasserzeichenService.SammleBilder(ordner), fortschritt, abbruch, out int neu);
+            HoleHaltungen(WasserzeichenService.SammleBilder(ordner), fortschritt, abbruch, out int neu, speichern: true, nachholen: true, masse);
             return neu;
         }
 
         /// <summary>
         /// Wie viele Bilder eines Ordners <see cref="BestimmeOrdner"/> noch bearbeiten würde:
-        /// ohne Eintrag, mit anderer Grösse oder Änderungszeit, oder ohne Bildmasse. Dieselbe
+        /// ohne Eintrag, mit anderer Grösse oder Änderungszeit, ohne Bildmasse, oder ohne
+        /// RTMPose-l, wo es noch fehlt (<see cref="FehltGrossesModell"/>). Dieselbe
         /// Regel wie <see cref="Finde"/> und dieselben Endungen wie
         /// <see cref="WasserzeichenService.SammleBilder"/> — sonst gälte ein Ordner nie als
         /// fertig. Rechnet nichts, liest nur die Begleitdatei. Nur im Hintergrund zu rufen.
@@ -352,7 +387,8 @@ namespace TestImage.Bildersuche
                     if (map.TryGetValue(name, out var e)
                         && e.Groesse == b.Groesse
                         && e.Geaendert == b.Ticks
-                        && e.Breite > 0)
+                        && (e.Breite > 0 || e.Unlesbar)
+                        && !FehltGrossesModell(e))
                         continue;
 
                     fehlend++;
@@ -363,53 +399,104 @@ namespace TestImage.Bildersuche
         }
 
         /// <summary>
-        /// Alle schon gespeicherten Haltungen dieser Ordner, ohne ein Bild durchs Netz zu
-        /// schicken: nur Bilder mit mindestens einer Figur, deren Eintrag noch zur Datei
-        /// passt (Grösse und Änderungszeit). Die Dateien werden je Ordner mit einer einzigen
-        /// Verzeichnisabfrage geprüft statt einzeln. Nur im Hintergrund zu rufen.
+        /// Alle schon gespeicherten Haltungen dieser Ordner mit mindestens einer Figur, allein
+        /// aus den Begleitdateien. Ob das Bild noch da und unverändert ist, bleibt offen —
+        /// dafür <see cref="NurGueltige"/>. Alle Ordner aufzulisten dauert auf einer
+        /// USB-Platte ein Mehrfaches des Lesens, gebraucht wird die Antwort aber nur für die
+        /// besten Treffer. Nur im Hintergrund zu rufen.
         /// </summary>
         public Dictionary<string, IReadOnlyList<Haltung>> GespeicherteHaltungen(
             IEnumerable<string> ordnerListe, IProgress<(int Fertig, int Gesamt)>? fortschritt, CancellationToken abbruch)
         {
             var antwort = new Dictionary<string, IReadOnlyList<Haltung>>(StringComparer.OrdinalIgnoreCase);
-            var alle = ordnerListe.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            int fertig = 0;
-            foreach (string ordner in alle)
+            JeOrdner(ordnerListe, fortschritt, abbruch, ordner =>
             {
-                abbruch.ThrowIfCancellationRequested();
-                fortschritt?.Report((fertig++, alle.Count));
-
                 List<HaltungsEintrag> eintraege;
                 lock (_sperre)
                 {
                     eintraege = HoleOrdner(ordner).Values.Where(e => e.Personen.Count > 0).ToList();
                 }
 
-                if (eintraege.Count == 0)
-                    continue;
+                var gefunden = eintraege.ConvertAll(e => (Pfad: Path.Combine(ordner, e.Datei), Personen: ZuHaltungen(e)));
+                lock (antwort)
+                {
+                    foreach (var (pfad, personen) in gefunden)
+                        antwort[pfad] = personen;
+                }
+            });
+            return antwort;
+        }
 
-                Dictionary<string, FileInfo> dateien;
+        /// <summary>
+        /// Lässt von den Treffern nur die übrig, deren gespeicherte Haltung noch zur Datei
+        /// passt (vorhanden, Grösse und Änderungszeit gleich). Die Reihenfolge bleibt.
+        /// </summary>
+        public List<(string Path, float Score)> NurGueltige(IReadOnlyList<(string Path, float Score)> treffer, CancellationToken abbruch)
+            => treffer
+                .AsParallel().AsOrdered().WithDegreeOfParallelism(PlattenLeser).WithCancellation(abbruch)
+                .Where(t => new FileInfo(t.Path) is { Exists: true } info && Finde(info) is not null)
+                .ToList();
+
+        /// <summary>
+        /// Die Ordner, in denen mindestens einem Bild noch ein gültiger Eintrag fehlt — nach
+        /// derselben Regel wie <see cref="ZaehleFehlende"/>, nur ohne die Frage nach RTMPose-l.
+        /// Listet jeden Ordner auf. Nur im Hintergrund zu rufen.
+        /// </summary>
+        public HashSet<string> OrdnerMitLuecken(
+            IEnumerable<string> ordnerListe, IProgress<(int Fertig, int Gesamt)>? fortschritt, CancellationToken abbruch)
+        {
+            var antwort = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            JeOrdner(ordnerListe, fortschritt, abbruch, ordner =>
+            {
                 try
                 {
-                    dateien = new DirectoryInfo(ordner).EnumerateFiles()
-                        .ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
-                }
-                catch
-                {
-                    continue;
-                }
+                    foreach (var info in new DirectoryInfo(ordner).EnumerateFiles())
+                    {
+                        if (!WasserzeichenService.IstSammelBild(info.Name)
+                            || Finde(info, ordner) is { } e && (e.Breite > 0 || e.Unlesbar))
+                            continue;
 
-                foreach (var e in eintraege)
-                {
-                    if (dateien.TryGetValue(e.Datei, out var info)
-                        && e.Groesse == info.Length
-                        && e.Geaendert == info.LastWriteTimeUtc.Ticks)
-                        antwort[info.FullName] = ZuHaltungen(e);
-                }
-            }
+                        lock (antwort)
+                        {
+                            antwort.Add(ordner);
+                        }
 
-            fortschritt?.Report((alle.Count, alle.Count));
+                        return;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                {
+                    // Ordner nicht lesbar: übergehen.
+                }
+            });
             return antwort;
+        }
+
+        /// <summary>
+        /// So viele Ordner gleichzeitig. Die Zeit geht fast ganz auf das Warten auf die Platte;
+        /// vier Leser holen aus ihr spürbar mehr heraus als einer, acht nicht mehr als vier.
+        /// </summary>
+        private const int PlattenLeser = 4;
+
+        /// <summary>Ruft <paramref name="arbeit"/> für jeden Ordner, dessen Begleitdatei dann schon geladen ist.</summary>
+        private void JeOrdner(
+            IEnumerable<string> ordnerListe, IProgress<(int Fertig, int Gesamt)>? fortschritt, CancellationToken abbruch, Action<string> arbeit)
+        {
+            var alle = ordnerListe.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var meldeSperre = new object();
+            int fertig = 0;
+            Parallel.ForEach(
+                Partitioner.Create(alle, EnumerablePartitionerOptions.NoBuffering),
+                new ParallelOptions { MaxDegreeOfParallelism = PlattenLeser, CancellationToken = abbruch },
+                ordner =>
+                {
+                    LadeOrdnerVoraus(ordner);
+                    arbeit(ordner);
+                    lock (meldeSperre)
+                    {
+                        fortschritt?.Report((++fertig, alle.Count));
+                    }
+                });
         }
 
         /// <param name="frisch">True, wenn der Eintrag eben erst durchs Netz gerechnet wurde, nicht aus der Begleitdatei stammt.</param>
@@ -450,7 +537,10 @@ namespace TestImage.Bildersuche
         /// <summary>Nur ein Faden schreibt gleichzeitig — sonst stiessen sich zwei an derselben „.neu"-Datei.</summary>
         private readonly object _speicherSperre = new();
 
-        /// <summary>Ordner mit Haltungen aus Aufrufen ohne Speichern. Nur unter <see cref="_sperre"/>.</summary>
+        /// <summary>
+        /// Ordner mit Haltungen aus Aufrufen ohne Speichern, und solche, deren Schreiben
+        /// scheiterte. Nur unter <see cref="_sperre"/>.
+        /// </summary>
         private readonly HashSet<string> _offen = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
@@ -487,6 +577,14 @@ namespace TestImage.Bildersuche
                 {
                     ordner = geaendert.ToList();
                     geaendert.Clear();
+                }
+
+                // Auch das Vorgemerkte: Darunter ist, was beim letzten Mal nicht zu
+                // schreiben war, weil das Laufwerk weg war.
+                lock (_sperre)
+                {
+                    ordner = ordner.Union(_offen, StringComparer.OrdinalIgnoreCase).ToList();
+                    _offen.Clear();
                 }
 
                 SpeichereAlle(ordner);
@@ -540,23 +638,54 @@ namespace TestImage.Bildersuche
         /// <param name="alleMitRtmPoseL">Jede Figur mit RTMPose-l setzen, nicht nur die unsicheren (<see cref="BrauchtGrossesModell"/>).</param>
         /// <param name="abbruch">
         /// Vor jeder Netzrechnung geprüft. Ein Bild mit mehreren Figuren durchläuft bis zu
-        /// einige Dutzend Rechnungen, je Figur RTMPose-m, Spiegelprobe und unter Umständen
-        /// RTMPose-l — in der Reihenrechnung mit einem Faden und gesenkter Priorität. Ohne
+        /// einige Dutzend Rechnungen — in der Reihenrechnung mit einem Faden und gesenkter Priorität. Ohne
         /// Prüfung hier wartete ein Abbruch, bis alle gerade laufenden Bilder fertig sind.
         /// </param>
-        private HaltungsEintrag? Pruefe(string pfad, FileInfo info, bool reihe, bool alleMitRtmPoseL = false, CancellationToken abbruch = default)
+        /// <param name="gelesen">Bekommt im Reihenlauf Abmessung und Grösse der Datei, sobald sie gelesen ist.</param>
+        private HaltungsEintrag? Pruefe(
+            string pfad,
+            FileInfo info,
+            bool reihe,
+            bool alleMitRtmPoseL = false,
+            CancellationToken abbruch = default,
+            Action<Dateimass>? gelesen = null)
         {
+            // Vor jeder Netzrechnung: abgebrochen? Und im Reihenlauf dem angesehenen Bild den Vortritt lassen.
+            void Haltepunkt()
+            {
+                abbruch.ThrowIfCancellationRequested();
+                if (reihe)
+                    KlickVorfahrt.Warte(abbruch);
+            }
+
             ImageMatching.Core.RgbImage bild;
             try
             {
-                bild = WpfImaging.LoadRgb(pfad, 640);
+                // Im Reihenlauf liest nur ein Faden zugleich von der Platte; ein einzelnes
+                // Bild auf Klick stellt sich dort nicht an.
+                if (reihe)
+                {
+                    bild = WpfImaging.LoadRgbNacheinander(pfad, 640, abbruch, out var mass);
+                    gelesen?.Invoke(mass);
+                }
+                else
+                {
+                    bild = WpfImaging.LoadRgb(pfad, 640);
+                }
             }
-            catch
+            catch (Exception ex)
             {
+                // info stammt von vor dem Laden: Grösse und Zeit sind die des gescheiterten Stands.
+                if (!abbruch.IsCancellationRequested
+                    && ImageMatching.Core.UnlesbareDatei.AmInhaltGescheitert(ex, pfad, info.Length, info.LastWriteTimeUtc.Ticks))
+                {
+                    MerkeUnlesbar(info);
+                }
+
                 return null;
             }
 
-            abbruch.ThrowIfCancellationRequested();
+            Haltepunkt();
             var rahmen = _personen.HoleRahmen(pfad, bild, reihe);
             if (rahmen is null)
                 return null;
@@ -582,14 +711,25 @@ namespace TestImage.Bildersuche
             // unter der Sperre holen, gerechnet wird ohne.
             var erkenner = HoleErkenner(reihe);
 
-            var figuren = new List<(PersonenFund Rahmen, Koerperpunkt[] Punkte)>();
+            // Mit Plugin setzt RTMPose-l jede Figur, und zwar einmal, ohne Spiegelprobe. An 208
+            // von Hand korrigierten Figuren lagen so 87 Körperpunkte daneben, mit m und
+            // Spiegelprobe 144; l ein zweites Mal im Spiegelbild brachte nichts mehr. Die
+            // Spiegelprobe soll vor allem erfundene Beine finden, und die erkennt das
+            // Beinmodell. m prüft dann nur noch, ob ein Rahmen zwei Figuren enthält und ob ohne
+            // sicheren Rahmen eine Figur da ist: Die Schwellen dafür sind an m gemessen.
+            // Fehlt die Datei von l, bleibt es bei m mit Spiegelprobe.
+            var gross = HoleGrossenErkenner(reihe);
+            bool nurGross = gross is not null && !alleMitRtmPoseL && HaltungsPluginDienst.IstVerfuegbar;
+
+            var figuren = new List<(PersonenFund Rahmen, Koerperpunkt[] Punkte, bool VonGross)>();
             foreach (var r in auswahl)
             {
-                abbruch.ThrowIfCancellationRequested();
+                Haltepunkt();
                 Koerperpunkt[] punkte;
+                bool vonGross = nurGross && !mitPunktpruefung;
                 try
                 {
-                    punkte = SetzeIn(erkenner, bild, r);
+                    punkte = SetzeIn(vonGross ? gross! : erkenner, bild, r);
                 }
                 catch
                 {
@@ -599,7 +739,7 @@ namespace TestImage.Bildersuche
                 if (mitPunktpruefung && punkte.Skip(5).Count(p => p.Sicherheit >= PunktSichtbar) < MindestPunkteOhneRahmen)
                     continue;
 
-                figuren.Add((r, punkte));
+                figuren.Add((r, punkte, vonGross));
                 if (mitPunktpruefung)
                     break;
             }
@@ -610,7 +750,7 @@ namespace TestImage.Bildersuche
             {
                 for (int i = figuren.Count - 1; i >= 0; i--)
                 {
-                    abbruch.ThrowIfCancellationRequested();
+                    Haltepunkt();
                     if (TeileDoppelfigur(erkenner, bild, figuren[i].Rahmen) is not { } paar)
                         continue;
 
@@ -618,26 +758,40 @@ namespace TestImage.Bildersuche
                     if (andere.Any(a => GleicherKopf(a, paar.Links.Item2) || GleicherKopf(a, paar.Rechts.Item2)))
                         continue;
 
-                    figuren[i] = paar.Links;
-                    figuren.Insert(i + 1, paar.Rechts);
+                    figuren[i] = (paar.Links.Item1, paar.Links.Item2, false);
+                    figuren.Insert(i + 1, (paar.Rechts.Item1, paar.Rechts.Item2, false));
                 }
             }
 
             var gezaehlt = figuren.Take(PersonenJeBild).ToList();
             var gesprungen = new List<List<SprungPunkt>>();
             var modelle = new List<string?>();
-            var gross = HoleGrossenErkenner(reihe);
             ImageMatching.Core.RgbImage? gespiegelt = null;
             for (int i = 0; i < gezaehlt.Count; i++)
             {
-                abbruch.ThrowIfCancellationRequested();
+                Haltepunkt();
+                if (nurGross)
+                {
+                    // Noch von m sind hier nur geteilte Doppelfiguren und Figuren ohne sicheren Rahmen.
+                    string herkunft = "l";
+                    if (!gezaehlt[i].VonGross)
+                    {
+                        try { gezaehlt[i] = (gezaehlt[i].Rahmen, SetzeIn(gross!, bild, gezaehlt[i].Rahmen), true); }
+                        catch { herkunft = "m"; }
+                    }
+
+                    gesprungen.Add(new List<SprungPunkt>());
+                    modelle.Add(herkunft);
+                    continue;
+                }
+
                 gespiegelt ??= Spiegle(bild);
                 var (geprueft, sprung) = Spiegelprobe(erkenner, bild, gespiegelt, gezaehlt[i].Rahmen, gezaehlt[i].Punkte);
                 string? modell = null;
 
                 if (gross is not null && (alleMitRtmPoseL || BrauchtGrossesModell(gezaehlt[i].Punkte, sprung)))
                 {
-                    abbruch.ThrowIfCancellationRequested();
+                    Haltepunkt();
                     try
                     {
                         var punkteGross = SetzeIn(gross, bild, gezaehlt[i].Rahmen);
@@ -650,7 +804,7 @@ namespace TestImage.Bildersuche
                     }
                 }
 
-                gezaehlt[i] = (gezaehlt[i].Rahmen, geprueft);
+                gezaehlt[i] = (gezaehlt[i].Rahmen, geprueft, modell is not null);
                 gesprungen.Add(sprung);
                 modelle.Add(modell);
             }
@@ -658,7 +812,7 @@ namespace TestImage.Bildersuche
             var personen = new List<List<float>>();
             var tiere = new List<string?>();
             var rahmenListe = new List<float[]>();
-            foreach (var (r, punkte) in gezaehlt)
+            foreach (var (r, punkte, _) in gezaehlt)
             {
                 // Auf die längere Bildseite bezogen: unabhängig von der Ladegrösse, und
                 // das Seitenverhältnis bleibt erhalten — sonst stimmten die Winkel nicht.
@@ -712,7 +866,8 @@ namespace TestImage.Bildersuche
         /// Spiegelprobe oder ist m im Mittel unsicher (<see cref="GrossesModellUnter"/>), setzt
         /// RTMPose-l sie neu, und dessen Punkte gelten. l sieht die Figur mit der anderthalbfachen
         /// Eingangsauflösung und erfindet seltener Glieder — etwa Beine einer Figur, die im
-        /// Wasser sitzt. Die Regel ruft l bei rund der Hälfte der Figuren.
+        /// Wasser sitzt. Die Regel ruft l bei rund der Hälfte der Figuren. Mit Haltungs-Plugin
+        /// gilt sie nicht, dort setzt l jede Figur (<see cref="Pruefe"/>).
         /// </summary>
         private static bool BrauchtGrossesModell(Koerperpunkt[] punkte, List<SprungPunkt> gesprungen)
         {
@@ -723,6 +878,26 @@ namespace TestImage.Bildersuche
             for (int k = 5; k < RtmPoseErkenner.Punktzahl; k++)
                 summe += punkte[k].Sicherheit;
             return summe / (RtmPoseErkenner.Punktzahl - 5) < GrossesModellUnter;
+        }
+
+        /// <summary>
+        /// Hat RTMPose-m in diesem Eintrag eine Figur allein gesetzt? Solche Einträge rechnet
+        /// die Haltungsphase mit RTMPose-l nach, auch wenn m sicher war: Sonst vergliche
+        /// „Ähnliche Form" Linien aus zwei Modellen, und ein neu indexierter Ordner behielte
+        /// die ungenaueren. Figuren, an denen l gescheitert ist, tragen „m" und bleiben. Nur
+        /// mit Plugin, und nur, wenn l da ist — sonst fehlte es nach jedem Lauf wieder.
+        /// </summary>
+        private bool FehltGrossesModell(HaltungsEintrag eintrag)
+        {
+            for (int i = 0; i < eintrag.Personen.Count; i++)
+            {
+                if (i < eintrag.Modelle.Count && eintrag.Modelle[i] is not null)
+                    continue;
+
+                return HaltungsPluginDienst.IstVerfuegbar && GrossesModellVerfuegbar;
+            }
+
+            return false;
         }
 
         /// <summary>COCO-Punkt → derselbe Punkt der anderen Körperseite.</summary>
@@ -950,12 +1125,36 @@ namespace TestImage.Bildersuche
             return b * h / Math.Max(teil.Breite * teil.Hoehe, 1e-6f);
         }
 
-        private HaltungsEintrag? Finde(FileInfo info)
+        /// <summary>
+        /// Vermerkt eine Datei, die sich nicht als Bild laden liess (leer, abgebrochener
+        /// Download). Bis sich Grösse oder Zeit ändern, überspringen Lauf und Abgleich sie;
+        /// sonst gälte ihr Ordner nie als fertig, und jeder Lauf versuchte sie erneut.
+        /// Ältere Fassungen kennen den Vermerk nicht und sehen einen Eintrag ohne Personen
+        /// und ohne Bildmasse — für sie bleibt die Datei fehlend wie bisher.
+        /// </summary>
+        private void MerkeUnlesbar(FileInfo info)
+        {
+            var eintrag = new HaltungsEintrag
+            {
+                Datei = info.Name,
+                Groesse = info.Length,
+                Geaendert = info.LastWriteTimeUtc.Ticks,
+                Unlesbar = true,
+            };
+
+            lock (_sperre)
+            {
+                HoleOrdner(info.DirectoryName!)[info.Name] = eintrag;
+            }
+        }
+
+        private HaltungsEintrag? Finde(FileInfo info) => Finde(info, info.DirectoryName!);
+
+        private HaltungsEintrag? Finde(FileInfo info, string ordner)
         {
             lock (_sperre)
             {
-                var ordner = HoleOrdner(info.DirectoryName!);
-                return ordner.TryGetValue(info.Name, out var e)
+                return HoleOrdner(ordner).TryGetValue(info.Name, out var e)
                        && e.Groesse == info.Length
                        && e.Geaendert == info.LastWriteTimeUtc.Ticks
                     ? e
@@ -969,7 +1168,46 @@ namespace TestImage.Bildersuche
             if (_ordner.TryGetValue(ordner, out var map))
                 return map;
 
-            map = new Dictionary<string, HaltungsEintrag>(StringComparer.OrdinalIgnoreCase);
+            map = LiesOrdner(ordner);
+            if (map is null)
+                return new Dictionary<string, HaltungsEintrag>(StringComparer.OrdinalIgnoreCase);
+
+            _ordner[ordner] = map;
+            return map;
+        }
+
+        /// <summary>
+        /// Liest die Begleitdatei eines Ordners ausserhalb der Sperre ein, damit mehrere
+        /// Ordner gleichzeitig laden und ein Klick nicht auf die Platte wartet. Hat
+        /// inzwischen ein anderer Faden den Ordner geladen, gilt dessen Stand: Er kann schon
+        /// neue Haltungen enthalten.
+        /// </summary>
+        private void LadeOrdnerVoraus(string ordner)
+        {
+            lock (_sperre)
+            {
+                if (_ordner.ContainsKey(ordner))
+                    return;
+            }
+
+            var map = LiesOrdner(ordner);
+            if (map is null)
+                return;
+
+            lock (_sperre)
+            {
+                _ordner.TryAdd(ordner, map);
+            }
+        }
+
+        /// <summary>
+        /// Null, wenn der Ordner gerade nicht zu lesen ist (Laufwerk weg). Das darf nicht als
+        /// „keine Haltungen" in den Speicher: Ist das Laufwerk zurück, überschriebe das
+        /// nächste Speichern die volle Begleitdatei mit der leeren Fassung.
+        /// </summary>
+        private static Dictionary<string, HaltungsEintrag>? LiesOrdner(string ordner)
+        {
+            var map = new Dictionary<string, HaltungsEintrag>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 string pfad = Path.Combine(ordner, CacheDateiName);
@@ -983,13 +1221,20 @@ namespace TestImage.Bildersuche
                         foreach (var e in datei.Eintraege)
                             map[e.Datei] = e;
                 }
+                else if (!Directory.Exists(ordner))
+                {
+                    return null;
+                }
+            }
+            catch (IOException)
+            {
+                return null;
             }
             catch
             {
                 // Beschädigte Datei → wie „noch nicht geprüft".
             }
 
-            _ordner[ordner] = map;
             return map;
         }
 
@@ -1000,7 +1245,11 @@ namespace TestImage.Bildersuche
                 List<HaltungsEintrag> eintraege;
                 lock (_sperre)
                 {
-                    eintraege = HoleOrdner(ordner).Values.ToList();
+                    // Nie eingelesen heisst: nichts zu schreiben.
+                    if (!_ordner.TryGetValue(ordner, out var map))
+                        continue;
+
+                    eintraege = map.Values.ToList();
                 }
 
                 string ziel = Path.Combine(ordner, CacheDateiName);
@@ -1014,6 +1263,13 @@ namespace TestImage.Bildersuche
                 catch
                 {
                     try { File.Delete(neu); } catch { }
+
+                    // Beim nächsten Speichern noch einmal. Im Speicher gelten die Bilder als
+                    // erledigt, kein weiterer Lauf rechnete oder schriebe sie sonst.
+                    lock (_sperre)
+                    {
+                        _offen.Add(ordner);
+                    }
                 }
             }
         }
@@ -1059,6 +1315,13 @@ namespace TestImage.Bildersuche
             public float Breite { get; set; }
             public float Hoehe { get; set; }
 
+            /// <summary>
+            /// Die Datei liess sich nicht als Bild laden (<see cref="MerkeUnlesbar"/>). Dann
+            /// ohne Personen und ohne Bildmasse. Nur geschrieben, wenn gesetzt.
+            /// </summary>
+            [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+            public bool Unlesbar { get; set; }
+
             /// <summary>Je Person 17 × (x, y, Sicherheit), x und y bezogen auf die längere Bildseite.</summary>
             public List<List<float>> Personen { get; set; } = new();
 
@@ -1082,7 +1345,7 @@ namespace TestImage.Bildersuche
 
             /// <summary>
             /// Parallel zu <see cref="Personen"/>: „l", wenn die Punkte von RTMPose-l stammen
-            /// (<see cref="BrauchtGrossesModell"/>), sonst null (RTMPose-m).
+            /// „m", wenn l an der Figur scheiterte, sonst null (RTMPose-m).
             /// </summary>
             public List<string?> Modelle { get; set; } = new();
         }
@@ -1110,8 +1373,12 @@ namespace TestImage.Bildersuche
     /// steht — siehe <see cref="Haltung"/>, BildstelleGleich. Ebenso
     /// <paramref name="Perspektive"/>: ob die Figur von derselben Seite gesehen wird und
     /// nicht als Spiegelbild — siehe SeiteGleich.
+    ///
+    /// <paramref name="Winkel"/> ist wieder ein Faktor auf ein Grundgewicht: ob die Figur
+    /// von oben, gerade oder von unten aufgenommen ist — siehe AufnahmewinkelGleich.
     /// </summary>
-    public readonly record struct HaltungsGewichte(float Rumpf, float Arme, float Beine, float Bildstelle = 0f, float Perspektive = 0f)
+    public readonly record struct HaltungsGewichte(
+        float Rumpf, float Arme, float Beine, float Bildstelle = 0f, float Perspektive = 0f, float Winkel = 1f)
     {
         public static HaltungsGewichte Standard => new(1f, 1f, 1f);
     }
@@ -1162,7 +1429,7 @@ namespace TestImage.Bildersuche
         /// </summary>
         public string? Tier { get; private init; }
 
-        /// <summary>True, wenn RTMPose-l die Punkte gesetzt hat, weil m bei dieser Figur unsicher war.</summary>
+        /// <summary>True, wenn RTMPose-l die Punkte gesetzt hat, sonst RTMPose-m.</summary>
         public bool VonRtmPoseL { get; private init; }
 
         /// <summary>
@@ -1188,6 +1455,13 @@ namespace TestImage.Bildersuche
                 h._s[k] = flach[k * 3 + 2];
             }
 
+            // Zuerst, denn das Beinmodell braucht die Sicherheiten, wie RTMPose sie geliefert
+            // hat. Hier und nicht beim Rechnen der Punkte: So gilt es auch für Haltungen, die
+            // schon in der Begleitdatei stehen, und dort bleiben die rohen Werte.
+            float[]? beineAusserhalb = breite > 0 && hoehe > 0
+                ? HaltungsPluginDienst.BeineAusserhalb(flach, breite, hoehe)
+                : null;
+
             // Vor der Randprüfung: Ein gesprungener Punkt ist schon nicht gesehen und
             // erscheint nicht ein zweites Mal unter den am Rand verworfenen.
             if (gesprungen is not null)
@@ -1202,6 +1476,11 @@ namespace TestImage.Bildersuche
             h._hoehe = hoehe;
             if (breite > 0 && hoehe > 0)
                 h.VerwirfGestauchteBeine(breite, hoehe);
+            if (beineAusserhalb is not null)
+            {
+                h._beineAusserhalb = beineAusserhalb;
+                h.VerwirfBeineAusserhalb(beineAusserhalb, breite, hoehe);
+            }
 
             return h;
         }
@@ -1211,6 +1490,47 @@ namespace TestImage.Bildersuche
         /// (Sicherheit auf 0 gesetzt) — für die Anzeige in „Haltung zeigen".
         /// </summary>
         public IReadOnlyList<int> AmRandVerworfen => _amRandVerworfen;
+
+        private readonly List<int> _ausserhalbVerworfen = new();
+
+        /// <summary>
+        /// Knie und Knöchel, die laut Haltungs-Plugin ausserhalb des Bildes liegen
+        /// (<see cref="VerwirfBeineAusserhalb"/>). Sie zählen als nicht gesehen.
+        /// </summary>
+        public IReadOnlyList<int> AusserhalbVerworfen => _ausserhalbVerworfen;
+
+        /// <summary>Antwort des Haltungs-Plugins zu dieser Figur; null, wenn es nicht geprüft hat.</summary>
+        private float[]? _beineAusserhalb;
+
+        /// <summary>True, wenn das Haltungs-Plugin Knie und Knöchel dieser Figur geprüft hat.</summary>
+        public bool BeineVomPluginGeprueft => _beineAusserhalb is not null;
+
+        /// <summary>
+        /// Hält das Haltungs-Plugin Knie oder Knöchel <paramref name="k"/> für ausserhalb des
+        /// Bildes? Anders als <see cref="AusserhalbVerworfen"/> auch dann, wenn der Punkt schon
+        /// aus einem anderen Grund nicht zählt, etwa weil RTMPose selbst unsicher war.
+        /// </summary>
+        public bool LautPluginAusserhalb(int k) => k is >= 13 and <= 16 && _beineAusserhalb?[k - 13] > 0.5f;
+
+        /// <summary>
+        /// Läuft der Oberschenkel zu Knie <paramref name="knie"/> aus dem Bild, und taugt seine
+        /// Richtung wenigstens zum Anzeigen? Schliesst anders als <see cref="AmRandAbgeschnitten"/>
+        /// auch Knie ein, bei denen RTMPose selbst unsicher war. Deren Richtung liegt öfter
+        /// deutlich daneben, darum nur für „Haltung zeigen“ und nicht für den Vergleich.
+        /// </summary>
+        public bool OberschenkelLaeuftHinaus(int knie)
+        {
+            if (knie is not (13 or 14))
+                return false;
+            if (_amRandAbgeschnitten[knie])
+                return true;
+
+            return LautPluginAusserhalb(knie)
+                   && !_amRandVerworfen.Contains(knie)
+                   && !_ausserhalbVerworfen.Contains(knie)
+                   && !_gesprungen.Any(g => g.Punkt == knie)
+                   && !KnieErfunden(knie - 2, knie, _breite, _hoehe);
+        }
 
         private readonly List<(int Punkt, float Sprung)> _gesprungen = new();
 
@@ -1266,14 +1586,41 @@ namespace TestImage.Bildersuche
                 if (Abstand(knie, knoechel) / rumpf >= UnterschenkelGestaucht)
                     continue;
 
-                Verwirf(knoechel);
+                Verwirf(knoechel, _amRandVerworfen);
                 if (Abstand(huefte, knie) / rumpf < OberschenkelGestaucht)
                 {
                     if (KnieErfunden(huefte, knie, breite, hoehe))
-                        Verwirf(knie);
+                        Verwirf(knie, _amRandVerworfen);
                     else
                         _amRandAbgeschnitten[knie] = true;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Wie <see cref="VerwirfGestauchteBeine"/>, aber nach dem gelernten Beinmodell des
+        /// Plugins. Das findet auch erfundene Beine, die nicht gestaucht am Rand liegen. Beide
+        /// Regeln zusammen waren genauer als jede allein.
+        ///
+        /// Auch hier bleibt ein Knie ausserhalb stehen und zählt nur mit der Richtung des
+        /// Oberschenkels: Die trifft RTMPose bei abgeschnittenen Beinen gut (Median 5° daneben).
+        /// </summary>
+        /// <param name="ausserhalb">Aus <see cref="HaltungsPluginDienst.BeineAusserhalb"/>.</param>
+        private void VerwirfBeineAusserhalb(float[] ausserhalb, float breite, float hoehe)
+        {
+            for (int seite = 0; seite < 2; seite++)
+            {
+                int huefte = 11 + seite, knie = 13 + seite, knoechel = 15 + seite;
+                if (ausserhalb[2 + seite] > 0.5f)
+                    Verwirf(knoechel, _ausserhalbVerworfen);
+
+                if (ausserhalb[seite] <= 0.5f || _s[knie] < SichtUnten)
+                    continue;
+
+                if (KnieErfunden(huefte, knie, breite, hoehe))
+                    Verwirf(knie, _ausserhalbVerworfen);
+                else
+                    _amRandAbgeschnitten[knie] = true;
             }
         }
 
@@ -1314,7 +1661,10 @@ namespace TestImage.Bildersuche
             if (hoehe - _y[k] < RandBand * hoehe) yield return (0f, 1f);
         }
 
-        /// <summary>Läuft der Oberschenkel an Knie <paramref name="k"/> aus dem Bild (<see cref="VerwirfGestauchteBeine"/>)?</summary>
+        /// <summary>
+        /// Läuft der Oberschenkel an Knie <paramref name="k"/> aus dem Bild
+        /// (<see cref="VerwirfGestauchteBeine"/>, <see cref="VerwirfBeineAusserhalb"/>)?
+        /// </summary>
         public bool AmRandAbgeschnitten(int k) => k is >= 0 and < 17 && _amRandAbgeschnitten[k];
 
         /// <summary>
@@ -1350,13 +1700,13 @@ namespace TestImage.Bildersuche
         private float Abstand(int a, int b)
             => MathF.Sqrt((_x[a] - _x[b]) * (_x[a] - _x[b]) + (_y[a] - _y[b]) * (_y[a] - _y[b]));
 
-        private void Verwirf(int k)
+        private void Verwirf(int k, List<int> grund)
         {
             if (_s[k] <= 0)
                 return;
 
             _s[k] = 0;
-            _amRandVerworfen.Add(k);
+            grund.Add(k);
         }
 
         /// <summary>
@@ -1543,6 +1893,53 @@ namespace TestImage.Bildersuche
             return fein is float f ? Stufenwertung(a, b, f, SeiteGleich(gerade, gespiegelt), gewichte) : null;
         }
 
+        /// <summary>So viel zählt eine Figur der Anfrage, zu der das andere Bild kein Gegenstück zeigt.</summary>
+        private const float OhneGegenstueck = 0.3f;
+
+        /// <summary>
+        /// Ähnlichkeit eines Bildes zu allen Figuren der Anfrage: Jede bekommt ihr eigenes
+        /// Gegenstück (keine Figur des Bildes zählt doppelt), es gilt die Zuordnung mit der
+        /// höchsten Summe und davon das Mittel. Eine Figur ohne Gegenstück zählt mit
+        /// <see cref="OhneGegenstueck"/>: Ein Bild mit nur einer passenden Figur kommt so
+        /// hinter die Bilder, auf denen alle passen, fällt aber nicht heraus — oft ist die
+        /// zweite Person nur nicht erkannt. Weitere Figuren im Bild stören nicht.
+        ///
+        /// Bei einer einzigen Figur ist das die Ähnlichkeit zur ähnlichsten im Bild. Null,
+        /// wenn sich keine vergleichen lässt.
+        /// </summary>
+        public static float? Aehnlichkeit(IReadOnlyList<Haltung> anfrage, IReadOnlyList<Haltung> bild, HaltungsGewichte gewichte)
+        {
+            if (anfrage.Count == 1)
+            {
+                float? beste = null;
+                foreach (var figur in bild)
+                    if (Aehnlichkeit(anfrage[0], figur, gewichte) is float w && (beste is null || w > beste))
+                        beste = w;
+                return beste;
+            }
+
+            var werte = new float?[anfrage.Count, bild.Count];
+            bool vergleichbar = false;
+            for (int i = 0; i < anfrage.Count; i++)
+                for (int k = 0; k < bild.Count; k++)
+                    vergleichbar |= (werte[i, k] = Aehnlichkeit(anfrage[i], bild[k], gewichte)) is not null;
+
+            return vergleichbar ? BesteZuordnung(werte, 0, 0) / anfrage.Count : null;
+        }
+
+        /// <summary>Höchste Summe ab Figur <paramref name="i"/>; <paramref name="vergeben"/> = Bitmaske der schon zugeordneten Figuren des Bildes.</summary>
+        private static float BesteZuordnung(float?[,] werte, int i, int vergeben)
+        {
+            if (i == werte.GetLength(0))
+                return 0f;
+
+            float beste = OhneGegenstueck + BesteZuordnung(werte, i + 1, vergeben);
+            for (int k = 0; k < werte.GetLength(1); k++)
+                if ((vergeben & (1 << k)) == 0 && werte[i, k] is float w)
+                    beste = MathF.Max(beste, w + BesteZuordnung(werte, i + 1, vergeben | (1 << k)));
+            return beste;
+        }
+
         /// <summary>
         /// So weit muss der gerade Feinvergleich vor dem gespiegelten liegen (oder dahinter),
         /// damit die Seite sicher gleich (oder sicher vertauscht) gilt; frontal gesehene
@@ -1556,8 +1953,8 @@ namespace TestImage.Bildersuche
         /// übrige Vergleich nimmt immer das Bessere aus gerade und gespiegelt; hier zählt,
         /// welches besser war: 1 = gerade sicher besser, 0 = gespiegelt sicher besser, 0,5 =
         /// unentschieden (frontal). Null, wenn eine der beiden Richtungen nichts hergibt.
-        /// Von oben oder von unten lässt sich nicht verlässlich ablesen — weder CLIP („from
-        /// below" gegen „from above") noch Kopf- gegen Beinlänge trennen das.
+        /// Von oben oder von unten beurteilt <see cref="AufnahmewinkelGleich"/>; weder CLIP
+        /// („from below" gegen „from above") noch Kopf- gegen Beinlänge trennen das.
         /// </summary>
         private static float? SeiteGleich(float? gerade, float? gespiegelt)
             => gerade is float g && gespiegelt is float s
@@ -1710,10 +2107,24 @@ namespace TestImage.Bildersuche
         //      Beine je Seite (Regler Beine) — Winkel wären bei jedem Bild andere
         //   3. Bildausschnitt (wie weit das Bild die Figur zeigt)
         //   4. der Strecken-Vergleich als Feinsortierung
+        //   5. die Punktlage (PunktlageGleich), so schwer wie 1 bis 4 zusammen
+        //   6. der Aufnahmewinkel (AufnahmewinkelGleich) und ob die Arme zu sehen oder
+        //      verdeckt sind (ArmeVerdecktGleich)
         // Die Körperhaltung wiegt mehr als Arme, Ansicht und Beine bei 100 % zusammen
         // (0,40 gegen 0,15 + 0,12 + 0,10): Eine andere Haltung holt keine noch so gleiche
         // Armlage auf. Der Feinvergleich streut um rund 0,1, mal seinem Anteil 0,13 sind
         // das 0,013 — weniger als eine halbe Armklasse (0,5 × 0,15 = 0,075).
+        //
+        // Die Stufen 1 bis 3 haben breite Toleranzen. In einem einzelnen Ordner genügt das;
+        // über den ganzen Bestand erreichen Hunderte Bilder fast den vollen Wert, auch solche
+        // mit sichtbar anderer Beinstellung. Unter ihnen ordnet die Punktlage, die keine
+        // Toleranz kennt. Allein taugt sie nicht: Sie verwechselt Haltungen, die sich nur in
+        // einem Gelenk deutlich unterscheiden.
+        //
+        // Flach im Bild sehen manche Haltungen gleich aus, die es nicht sind: Von den Füssen
+        // her aufgenommen liegt eine Figur auf dem Rücken genauso senkrecht im Bild wie eine
+        // stehende. Das trennen nur die Grössen (was näher ist, ist grösser) und die Hände
+        // hinter dem Rücken — die sechste Stufe.
 
         private const float AnteilHaltung = 0.40f;
         private const float AnteilArme = 0.15f;
@@ -1721,11 +2132,19 @@ namespace TestImage.Bildersuche
         private const float AnteilBeine = 0.10f;
         private const float AnteilAusschnitt = 0.10f;
         private const float AnteilFein = 0.13f;
+        private const float AnteilPunktlage = 1.00f;
+
+        /// <summary>Bei Aufnahmewinkel 100 %: rund ein Fünftel des Gesamtwerts.</summary>
+        private const float AnteilWinkel = 0.55f;
+
+        /// <summary>Bei Arme 100 %; der Regler wirkt mit der Wurzel, wie in der Punktlage.</summary>
+        private const float AnteilVerdeckt = 0.60f;
 
         /// <summary>
         /// Gesamtwert aus Stufen und Feinvergleich <paramref name="fein"/>. Die Regler wirken
         /// auch hier: Rumpf auf die Ansicht (sie wird aus Schultern und Hüften gemessen),
-        /// Beine auf die Beinlage je Seite, Arme auf die Armlage. Körperhaltung und
+        /// Beine auf die Beinlage je Seite, Arme auf die Armlage, Winkel auf den
+        /// Aufnahmewinkel. Körperhaltung und
         /// Bildausschnitt bleiben fest. Eine Stufe, die sich auf der Anfrage nicht messen
         /// lässt, fällt heraus.
         /// </summary>
@@ -1747,18 +2166,241 @@ namespace TestImage.Bildersuche
             Dazu(AusschnittGleich(a, b), AnteilAusschnitt);
             Dazu(BeineGleich(a, b), AnteilBeine * g.Beine);
             Dazu(ArmeGleich(a, b), AnteilArme * g.Arme);
+            Dazu(PunktlageGleich(a, b, g), AnteilPunktlage);
+            Dazu(AufnahmewinkelGleich(a, b), AnteilWinkel * g.Winkel);
+            Dazu(ArmeVerdecktGleich(a, b), AnteilVerdeckt * MathF.Sqrt(g.Arme));
             if (g.Bildstelle > 0)
                 Dazu(BildstelleGleich(a, b), AnteilBildstelle * g.Bildstelle);
             if (g.Perspektive > 0)
                 Dazu(seite, AnteilPerspektive * g.Perspektive);
-            return summe / gewicht;
+            return 1 - (1 - summe / gewicht) * AbstandsSkala;
         }
 
-        /// <summary>Anteil der Perspektiven-Stufe bei 100 %: drei Viertel der Körperhaltung, wie die Bildstelle.</summary>
-        private const float AnteilPerspektive = 0.30f;
+        /// <summary>
+        /// Staucht den Abstand zu 1. Die Punktlage kennt keine Toleranz und drückt alle Werte;
+        /// so bleibt die Schwelle auf der Skala, auf der auch die Form ohne Farbe rechnet. Die
+        /// Reihenfolge ändert sich dadurch nicht.
+        /// </summary>
+        private const float AbstandsSkala = 0.72f;
 
-        /// <summary>Anteil der Bildstellen-Stufe bei 100 %: drei Viertel der Körperhaltung.</summary>
-        private const float AnteilBildstelle = 0.30f;
+        /// <summary>Anteil der Perspektiven-Stufe bei 100 %: rund ein Viertel des Gesamtwerts, wie die Bildstelle.</summary>
+        private const float AnteilPerspektive = 0.85f;
+
+        /// <summary>Anteil der Bildstellen-Stufe bei 100 %: rund ein Viertel des Gesamtwerts.</summary>
+        private const float AnteilBildstelle = 0.85f;
+
+        /// <summary>Ab diesem Abstand (Rumpflängen) gilt ein Körperpunkt als ganz woanders.</summary>
+        private const float PunktlageVerschiedenAb = 0.8f;
+
+        /// <summary>Fehler eines Punkts, den nur eine der beiden Figuren zeigt.</summary>
+        private const float PunktlageEinseitig = 0.3f;
+
+        /// <summary>
+        /// So lang (Rumpflängen) wird ein Oberschenkel angesetzt, der aus dem Bild läuft: Von
+        /// ihm ist nur die Richtung bekannt.
+        /// </summary>
+        private const float OberschenkelAngenommen = 0.7f;
+
+        /// <summary>
+        /// Punktlage bezogen auf die Hüftmitte, in Rumpflängen; null ohne Rumpf. Beim ersten
+        /// Vergleich berechnet und behalten, denn eine Suche vergleicht jede Figur des Bestands.
+        /// </summary>
+        private (float X, float Y)[]? _punktlage;
+        private bool _punktlageBerechnet;
+
+        private (float X, float Y)[]? Punktlage()
+        {
+            if (_punktlageBerechnet)
+                return _punktlage;
+
+            (float X, float Y)[]? lage = null;
+            if (Rumpfachse() is { } r)
+            {
+                float hx = r.X + r.Ux * r.Laenge, hy = r.Y + r.Uy * r.Laenge;
+                lage = new (float X, float Y)[17];
+                for (int k = 0; k < 17; k++)
+                    lage[k] = ((_x[k] - hx) / r.Laenge, (_y[k] - hy) / r.Laenge);
+
+                for (int knie = 13; knie <= 14; knie++)
+                {
+                    if (!_amRandAbgeschnitten[knie])
+                        continue;
+
+                    var huefte = lage[knie - 2];
+                    float dx = lage[knie].X - huefte.X, dy = lage[knie].Y - huefte.Y;
+                    float laenge = MathF.Sqrt(dx * dx + dy * dy);
+                    if (laenge > 1e-3f)
+                        lage[knie] = (huefte.X + dx / laenge * OberschenkelAngenommen, huefte.Y + dy / laenge * OberschenkelAngenommen);
+                }
+            }
+
+            _punktlage = lage;
+            _punktlageBerechnet = true;
+            return lage;
+        }
+
+        /// <summary>
+        /// Liegen die Körperpunkte an derselben Stelle, gemessen von der Hüftmitte aus in
+        /// Rumpflängen? Mittlerer Abstand über alle Punkte, gerade und gespiegelt; es gilt das
+        /// bessere. Anders als die übrigen Stufen ohne Toleranz.
+        ///
+        /// Die Regler für Arme und Beine wirken mit der Wurzel: Bei 20 % zählen die Arme noch
+        /// so viel, dass unter gleich guten Bildern die mit gleicher Armlage vorn stehen; bei
+        /// 0 % zählen sie nicht.
+        ///
+        /// Null, wenn die Anfrage keinen Rumpf zeigt; 0,5, wenn nur der Kandidat keinen zeigt.
+        /// </summary>
+        private static float? PunktlageGleich(Haltung a, Haltung b, HaltungsGewichte g)
+        {
+            if (a.Punktlage() is not { } la)
+                return null;
+            if (b.Punktlage() is not { } lb)
+                return 0.5f;
+
+            float arme = MathF.Sqrt(g.Arme), beine = MathF.Sqrt(g.Beine), rumpf = 0.5f * MathF.Sqrt(g.Rumpf);
+            float beste = -1;
+            foreach (bool spiegeln in new[] { false, true })
+            {
+                float summe = 0, gewichte = 0;
+                for (int k = 0; k < 17; k++)
+                {
+                    if (k is >= 1 and <= 4)   // Augen und Ohren: die Nase genügt für den Kopf
+                        continue;
+
+                    int kb = spiegeln ? Gespiegelt(k) : k;
+                    bool sa = a._s[k] >= HaltungsService.PunktSichtbar, sb = b._s[kb] >= HaltungsService.PunktSichtbar;
+                    if (!sa && !sb)
+                        continue;
+
+                    float fehler = PunktlageEinseitig;
+                    if (sa && sb)
+                    {
+                        float dx = la[k].X - (spiegeln ? -lb[kb].X : lb[kb].X), dy = la[k].Y - lb[kb].Y;
+                        fehler = MathF.Min(1f, MathF.Sqrt(dx * dx + dy * dy) / PunktlageVerschiedenAb);
+                    }
+
+                    float gewicht = k switch
+                    {
+                        0 => 0.5f,
+                        5 or 6 or 11 or 12 => rumpf,
+                        <= 10 => arme,
+                        _ => beine,
+                    };
+                    summe += gewicht * fehler;
+                    gewichte += gewicht;
+                }
+
+                if (gewichte > 0)
+                    beste = MathF.Max(beste, 1 - summe / gewichte);
+            }
+
+            return beste < 0 ? null : beste;
+        }
+
+        /// <summary>Kopflinien im Verhältnis 1 : 2 gelten als ganz verschieden.</summary>
+        private const float KopflinieVerschiedenAb = 2f;
+
+        /// <summary>Unterscheiden sich die Verhältnisse von Schultern zu Hüften um diesen Faktor, gelten sie als ganz verschieden.</summary>
+        private const float SchulterHuefteVerschiedenAb = 1.6f;
+
+        /// <summary>
+        /// Schmaler (Rumpflängen) sind Schultern oder Hüften von der Seite gesehen; ihr
+        /// Verhältnis sagt dann nichts über den Aufnahmewinkel.
+        /// </summary>
+        private const float SchulternFrontalAb = 0.35f, HueftenFrontalAb = 0.2f;
+
+        private (float? Kopflinie, float? SchulterZuHuefte) _winkelmasse;
+        private bool _winkelmasseBerechnet;
+
+        /// <summary>
+        /// Zwei Masse für den Aufnahmewinkel. Die Kopflinie ist der Weg Ohr – Auge – Nase –
+        /// Auge – Ohr in Rumpflängen: Von oben aufgenommen ist der Kopf nah und gross und der
+        /// Rumpf verkürzt, von unten umgekehrt. Dazu die Schulterbreite geteilt durch die
+        /// Hüftbreite, aus demselben Grund. Gemessen an einer Serie von oben: Kopflinie
+        /// 0,8–1,0, Schultern 2,0–2,2 Hüftbreiten; frontal aufgenommen um 0,5 und 1,6; auf dem
+        /// Rücken liegend, von den Füssen her, 0,6–0,8 und 1,3–1,4.
+        ///
+        /// Null ohne Rumpf, die Kopflinie auch ohne die fünf Kopfpunkte, das Verhältnis auch
+        /// bei einer von der Seite gesehenen Figur. Einmal berechnet und behalten, wie
+        /// <see cref="Punktlage"/>.
+        /// </summary>
+        private (float? Kopflinie, float? SchulterZuHuefte) Winkelmasse()
+        {
+            if (_winkelmasseBerechnet)
+                return _winkelmasse;
+
+            (float? Kopflinie, float? SchulterZuHuefte) masse = (null, null);
+            if (Rumpfachse() is { } r)
+            {
+                float Abstand(int i, int k)
+                    => MathF.Sqrt((_x[i] - _x[k]) * (_x[i] - _x[k]) + (_y[i] - _y[k]) * (_y[i] - _y[k])) / r.Laenge;
+
+                bool kopf = true;
+                for (int k = 0; k <= 4; k++)
+                    kopf &= _s[k] >= HaltungsService.PunktSichtbar;
+                if (kopf)
+                    masse.Kopflinie = MathF.Max(0.05f, Abstand(3, 1) + Abstand(1, 0) + Abstand(0, 2) + Abstand(2, 4));
+
+                float schultern = Abstand(5, 6), hueften = Abstand(11, 12);
+                if (schultern > SchulternFrontalAb && hueften > HueftenFrontalAb)
+                    masse.SchulterZuHuefte = schultern / hueften;
+            }
+
+            _winkelmasse = masse;
+            _winkelmasseBerechnet = true;
+            return masse;
+        }
+
+        /// <summary>
+        /// Aus demselben Winkel aufgenommen (von oben, gerade, von unten)? Vergleicht die
+        /// beiden Masse aus <see cref="Winkelmasse"/>, je als Verhältnis. Beim Spiegeln ändern
+        /// sie sich nicht. Null, wenn die Anfrage keines von beiden hergibt.
+        /// </summary>
+        private static float? AufnahmewinkelGleich(Haltung a, Haltung b)
+        {
+            static float? Verhaeltnis(float? x, float? y, float verschiedenAb)
+                => x is not float va ? null
+                    : y is not float vb ? 0.5f
+                    : 1 - MathF.Min(1f, MathF.Abs(MathF.Log(va / vb)) / MathF.Log(verschiedenAb));
+
+            var ma = a.Winkelmasse();
+            var mb = b.Winkelmasse();
+            return Mittelwert(
+                (Verhaeltnis(ma.Kopflinie, mb.Kopflinie, KopflinieVerschiedenAb), 1f),
+                (Verhaeltnis(ma.SchulterZuHuefte, mb.SchulterZuHuefte, SchulterHuefteVerschiedenAb), 1f));
+        }
+
+        /// <summary>
+        /// Unter dieser Sicherheit ist ein Ellbogen oder eine Hand eher verdeckt als zu sehen.
+        /// Gemessen an von Hand geprüften Figuren. <see cref="HaltungsService.PunktSichtbar"/>
+        /// liegt dafür zu tief: RTMPose setzt auch verdeckte Punkte und gibt ihnen meist mehr.
+        /// </summary>
+        private const float EllbogenVerdecktUnter = 0.76f, HandVerdecktUnter = 0.60f;
+
+        /// <summary>So breit ist der Übergang zwischen verdeckt und zu sehen um diese Grenzen.</summary>
+        private const float VerdecktUebergang = 0.3f;
+
+        /// <summary>Ist Ellbogen oder Hand <paramref name="k"/> zu sehen (1), verdeckt oder nicht im Bild (0)?</summary>
+        private float ArmpunktZuSehen(int k)
+            => Math.Clamp((_s[k] - (k <= 8 ? EllbogenVerdecktUnter : HandVerdecktUnter)) / VerdecktUebergang + 0.5f, 0f, 1f);
+
+        /// <summary>
+        /// Sind dieselben Ellbogen und Hände zu sehen oder verdeckt? Trennt Hände vor dem
+        /// Körper von Händen hinter dem Rücken, die RTMPose an dieselbe Stelle setzt. Gerade
+        /// und gespiegelt; es gilt das bessere.
+        /// </summary>
+        private static float? ArmeVerdecktGleich(Haltung a, Haltung b)
+        {
+            float gerade = 0, gespiegelt = 0;
+            for (int k = 7; k <= 10; k++)
+            {
+                float zuSehen = a.ArmpunktZuSehen(k);
+                gerade += MathF.Abs(zuSehen - b.ArmpunktZuSehen(k));
+                gespiegelt += MathF.Abs(zuSehen - b.ArmpunktZuSehen(Gespiegelt(k)));
+            }
+
+            return 1 - MathF.Min(gerade, gespiegelt) / 4;
+        }
 
         /// <summary>Mittlerer Abstand (Anteil der längeren Bildseite), bis zu dem die Bildstelle als gleich gilt.</summary>
         private const float BildstelleGleichBis = 0.015f;

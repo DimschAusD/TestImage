@@ -1,7 +1,13 @@
+# Optionale Plugins
+
+Dieser Ordner ist im Repo leer — bis auf diese Datei. Er nimmt zwei **optionale
+Plugins** auf: das OCR-Plugin für schräge Schrift und das
+[Haltungs-Plugin](#optionales-haltungs-plugin) für die Körperpunkte. Sie sind
+voneinander unabhängig.
+
 # Optionales OCR-Plugin für schräge Schrift
 
-Dieser Ordner ist im Repo leer — bis auf diese Datei. Er nimmt ein **optionales
-Plugin** auf, das die Texterkennung ergänzt. Ohne das Plugin baut und läuft
+Es ergänzt die Texterkennung. Ohne das Plugin baut und läuft
 TestImage unverändert; es fehlt dann nur das Mitlesen schräger Schrift.
 
 ## Was es tut
@@ -84,3 +90,34 @@ mehr lauffähig.
 Aufgerufen wird es aus `Bildersuche\PluginOcrDienst.cs`. Ohne `OCR_PLUGIN`
 bleibt von dieser Klasse ein kurzer Zweig übrig, der „nicht verfügbar" meldet —
 darum braucht keine Aufrufstelle im ViewModel ein `#if`.
+
+# Optionales Haltungs-Plugin
+
+RTMPose setzt immer alle 17 Körperpunkte ins Bild. Beine, die der Bildrand
+abschneidet, erfindet es und hält sie oft für sicher. Das Plugin entscheidet mit
+einem kleinen, aus Korrekturen gelernten Modell, ob Knie und Knöchel ausserhalb des
+Bildes liegen. Solche Punkte zählen dann nicht mehr als gesehen; von einem
+abgeschnittenen Oberschenkel gilt weiter die Richtung.
+
+| | ohne Plugin | mit Plugin |
+|---|---|---|
+| Neue Bilder | RTMPose-m, unsichere Figuren zusätzlich mit RTMPose-l | jede Figur mit RTMPose-l, ein Durchlauf |
+| Knie und Knöchel | feste Regel am Bildrand | feste Regel und Beinmodell |
+| Schon gespeicherte Haltungen | wie gerechnet | Beinmodell wirkt beim Laden mit |
+
+`.bildhaltung.json` hat in beiden Fällen dasselbe Format und enthält die Punkte, wie
+RTMPose sie gesetzt hat. Das Plugin lässt sich also jederzeit einlegen oder
+herausnehmen. Figuren, die noch RTMPose-m allein gesetzt hat, misst das nächste
+Indexieren des Ordners einmalig mit RTMPose-l neu.
+
+Auch dieses Verfahren stammt aus einem eigenen, nicht veröffentlichten Projekt:
+
+| Datei | Was drin ist |
+|---|---|
+| `Haltung.Vertrag.dll` (+ `.xml`) | nur Schnittstelle und Lader |
+| `Plugins\Haltung.Nativ.dll` | das Modell, als Maschinencode |
+
+Eingelegt wird es wie das OCR-Plugin, hier müssen aber **beide** Dateien da sein,
+sonst baut `TestImage.csproj` ohne. Aufgerufen wird es aus
+`Bildersuche\HaltungsPluginDienst.cs`. Ob es arbeitet, steht bei „Haltung zeigen“
+neben der Figur („RTMPose-l + Plugin · aus dem Index“), die Fassung im Tooltip dazu.

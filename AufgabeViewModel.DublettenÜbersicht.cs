@@ -118,7 +118,9 @@ namespace TestImage
                 return;
 
             _übersichtsGruppen = DublettenÜbersicht.Erstelle(
-                ByteDublettenTreffer.ToList(),
+
+                // Anderer Inhalt ist kein Gegenstück: Diese Dateien zählen hier als fehlend.
+                ByteDublettenTreffer.Where(t => !t.IstInhaltAbweichend).ToList(),
                 bestand.Kandidaten,
                 bestand.Referenzen,
                 bestand.NichtLesbar,

@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Windows;
@@ -358,6 +362,32 @@ namespace TestImage.Bildersuche
         internal static float[]? Merkmalsfeld(
             string pfad, WasserzeichenVorverarbeitung modus, WasserzeichenBereich bereich)
             => LadeMerkmalsfeld(pfad, modus, bereich);
+
+        /// <summary>Merkmalsfeld eines bereits geladenen Bildes.</summary>
+        internal static float[]? Merkmalsfeld(
+            BitmapSource bild, WasserzeichenVorverarbeitung modus, WasserzeichenBereich bereich)
+            => MacheMerkmalsfeld(bild, modus, bereich);
+
+        /// <summary>
+        /// Fingerabdruck von allem, was das Prüfergebnis bestimmt. Gleiche Kennung heisst
+        /// gleiches Ergebnis — ein damit geprüftes Bild muss nicht noch einmal geprüft werden.
+        /// Wird das Muster ergänzt oder neu gelernt, ändert sie sich von selbst.
+        ///
+        /// Der Name gehört dazu, weil er im Befund steht. Die Grundmenge und die Summen
+        /// gehören nicht dazu: Sie zählen nur beim Dazulernen.
+        /// </summary>
+        internal string BerechneKennung()
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+            hash.AppendData(Encoding.UTF8.GetBytes(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{Name}|{Kante}|{AusschnittAnteil}|{HochpassRadius}|{(int)Modus}|{(int)Bereich}|{Schwelle:R}|")));
+            hash.AppendData(MemoryMarshal.AsBytes(_muster.AsSpan()));
+            hash.AppendData(MemoryMarshal.AsBytes(_gewicht.AsSpan()));
+
+            return Convert.ToHexString(hash.GetHashAndReset(), 0, 8);
+        }
 
         /// <summary>Prüft ein bereits berechnetes Merkmalsfeld – ohne erneutes Laden.</summary>
         internal float Pruefe(float[] feld) => Korrelation(feld);

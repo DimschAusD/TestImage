@@ -8,7 +8,7 @@ namespace TestImage
     /// Die wenigen Schalter, die eine Sitzung überdauern sollen.
     ///
     /// Aufgebaut wie <see cref="Bildersuche.IndexOrdnerVerzeichnis"/>: eine kleine
-    /// JSON-Datei neben der Anwendung, im Speicher gehalten und beim Ändern
+    /// JSON-Datei im <see cref="Datenordner"/>, im Speicher gehalten und beim Ändern
     /// geschrieben. Sie beschreibt, wie dieser Rechner bedient wird, und hat bei den
     /// Bildern nichts verloren — beim Verschieben eines Bilderordners soll sie nicht
     /// mitwandern.
@@ -23,8 +23,7 @@ namespace TestImage
 
         private static Inhalt? _inhalt;
 
-        internal static string Pfad =>
-            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, DateiName);
+        internal static string Pfad => Datenordner.Datei(DateiName);
 
         /// <summary>
         /// Was in der Datei steht. Eigene Klasse, damit die Namen der JSON-Felder von
@@ -37,6 +36,8 @@ namespace TestImage
             public bool ErklärungEingeklappt { get; set; }
 
             public bool OrdnerKarteEingeklappt { get; set; }
+
+            public bool FormWeitereReglerOffen { get; set; }
 
             public bool ClipVorladen { get; set; }
 
@@ -141,6 +142,27 @@ namespace TestImage
                 }
 
                 inhalt.OrdnerKarteEingeklappt = value;
+                Speichere();
+            }
+        }
+
+        /// <summary>
+        /// Die selten gebrauchten Regler von „Ähnliche Form“ aufgeklappt
+        /// (BTN_FormWeitereRegler). Nur ob sie zu sehen sind; ihre Werte beginnen bei jedem
+        /// Start auf dem Standard.
+        /// </summary>
+        internal static bool FormWeitereReglerOffen
+        {
+            get => Hole().FormWeitereReglerOffen;
+            set
+            {
+                var inhalt = Hole();
+                if (inhalt.FormWeitereReglerOffen == value)
+                {
+                    return;
+                }
+
+                inhalt.FormWeitereReglerOffen = value;
                 Speichere();
             }
         }

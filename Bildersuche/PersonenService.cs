@@ -220,7 +220,10 @@ namespace TestImage.Bildersuche
             SpeichereAlle(ordner);
         }
 
-        /// <summary>Ordner mit neu geprüften, noch nicht geschriebenen Befunden aus <see cref="HoleRahmen"/>.</summary>
+        /// <summary>
+        /// Ordner mit neu geprüften, noch nicht geschriebenen Befunden aus
+        /// <see cref="HoleRahmen"/>, und solche, deren Schreiben scheiterte.
+        /// </summary>
         private readonly HashSet<string> _offen = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
@@ -305,6 +308,18 @@ namespace TestImage.Bildersuche
                         foreach (var e in datei.Eintraege)
                             map[e.Datei] = e;
                 }
+                else if (!Directory.Exists(ordner))
+                {
+                    // Laufwerk weg: nicht als „nichts geprüft" merken, sonst überschriebe das
+                    // nächste Speichern die volle Begleitdatei mit der leeren Fassung.
+                    return map;
+                }
+            }
+            catch (IOException)
+            {
+                // Gerade nicht zu lesen: aus demselben Grund nicht merken.
+                map.Clear();
+                return map;
             }
             catch
             {
@@ -322,7 +337,11 @@ namespace TestImage.Bildersuche
                 List<PersonenEintrag> eintraege;
                 lock (_sperre)
                 {
-                    eintraege = HoleOrdner(ordner).Values.ToList();
+                    // Nie eingelesen heisst: nichts zu schreiben.
+                    if (!_ordner.TryGetValue(ordner, out var map))
+                        continue;
+
+                    eintraege = map.Values.ToList();
                 }
 
                 // Erst daneben schreiben, dann tauschen: Ein Abbruch mitten im Schreiben
@@ -337,8 +356,14 @@ namespace TestImage.Bildersuche
                 }
                 catch
                 {
-                    // Schreibgeschützter Ordner o. ä. — dann wird beim nächsten Mal neu gerechnet.
+                    // Schreibgeschützter Ordner oder Laufwerk weg — beim nächsten Speichern
+                    // noch einmal; gelingt es bis zum Beenden nicht, wird neu gerechnet.
                     try { File.Delete(neu); } catch { }
+
+                    lock (_sperre)
+                    {
+                        _offen.Add(ordner);
+                    }
                 }
             }
         }

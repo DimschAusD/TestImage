@@ -37,6 +37,41 @@ namespace TestImage
             };
         }
 
+        #region Laufwerk angesteckt oder abgezogen
+
+        private const int WM_DEVICECHANGE = 0x0219;
+        private const int DBT_DEVICEARRIVAL = 0x8000;
+        private const int DBT_DEVICEREMOVECOMPLETE = 0x8004;
+        private const int DBT_DEVTYP_VOLUME = 2;
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(LaufwerkMeldung);
+        }
+
+        /// <summary>Windows schickt die Meldung zu Datenträgern an jedes Hauptfenster, ohne Anmeldung.</summary>
+        private IntPtr LaufwerkMeldung(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg != WM_DEVICECHANGE || lParam == IntPtr.Zero)
+                return IntPtr.Zero;
+
+            int ereignis = (int)wParam.ToInt64();
+            if (ereignis is not (DBT_DEVICEARRIVAL or DBT_DEVICEREMOVECOMPLETE))
+                return IntPtr.Zero;
+
+            // DEV_BROADCAST_HDR: Grösse, Geräteart, reserviert.
+            if (Marshal.ReadInt32(lParam, 4) != DBT_DEVTYP_VOLUME)
+                return IntPtr.Zero;
+
+            // Erst nach der Meldung: Windows wartet auf die Antwort dieses Fensters.
+            bool angesteckt = ereignis == DBT_DEVICEARRIVAL;
+            Dispatcher.InvokeAsync(() => (DataContext as AufgabeViewModel)?.LaufwerkGewechselt(angesteckt));
+            return IntPtr.Zero;
+        }
+
+        #endregion
+
         private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
             if (sender is not AufgabeViewModel vm)

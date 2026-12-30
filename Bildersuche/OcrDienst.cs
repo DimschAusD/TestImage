@@ -13,7 +13,7 @@ namespace TestImage.Bildersuche
     /// (<c>Windows.Media.Ocr</c>).
     ///
     /// Kein NuGet-Paket, keine native Bibliothek, nichts im Ausgabeordner: Das Ziel-
-    /// framework net10.0-windows10.0.18362.0 erzeugt die WinRT-Projektionen mit, und
+    /// framework net11.0-windows10.0.18362.0 erzeugt die WinRT-Projektionen mit, und
     /// die Erkennung selbst liegt beim Nutzer im System. Das ist auch der Grund, warum
     /// diese Lösung für ein offenes Repo taugt — es wird nichts mitgeliefert.
     ///

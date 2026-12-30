@@ -64,10 +64,13 @@ namespace TestImage
                 if (icon is null)
                     return null;
 
+                // Volle Grösse (32 Bildpunkte, bei 125 % Skalierung 40): Verkleinert wird
+                // erst in der Ansicht. Hier auf 16 gebracht, müsste sie das Symbol bei
+                // mehr als 100 % wieder strecken, und es würde pixelig.
                 var bild = Imaging.CreateBitmapSourceFromHIcon(
                     icon.Handle,
                     Int32Rect.Empty,
-                    BitmapSizeOptions.FromWidthAndHeight(16, 16));
+                    BitmapSizeOptions.FromEmptyOptions());
 
                 bild.Freeze();   // thread-sicher weitergeben
                 return bild;

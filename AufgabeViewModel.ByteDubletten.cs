@@ -35,6 +35,7 @@ namespace TestImage
             // asynchron, und so sieht man die Arbeitsanzeige von Anfang an.
             IsDublettenAnsicht = true;
 
+            MissHandyKopien();
             UebernimmBildOrdnerAlsDublettenOrdner();
         }
 
@@ -198,7 +199,13 @@ namespace TestImage
         /// hat. Die Liste fällt deshalb auf den ungeprüften Ordnerinhalt zurück; für das
         /// neue Kriterium muss ohnehin erneut gesucht werden.
         /// </summary>
-        partial void OnDublettenTiefenpruefungChanged(bool value) => VerwirfSuchergebnis();
+        partial void OnDublettenTiefenpruefungChanged(bool value)
+        {
+            VerwirfSuchergebnis();
+
+            // Der Hinweis nennt den Suchknopf beim Namen, und der hängt an diesem Haken.
+            AktualisiereLeerHinweis();
+        }
 
         /// <summary>
         /// Stösst das Neu-Einlesen an, sofern überhaupt ein gültiger Ordner eingestellt
@@ -279,6 +286,7 @@ namespace TestImage
 
             DublettenSucheGelaufen = false;
             LeereGleichstand();
+            ÖffneOrdnerKarteWieder();
             AktualisiereLeerHinweis();
         }
 
@@ -349,6 +357,14 @@ namespace TestImage
         [ObservableProperty]
         public partial string DublettenOrdnerRestTooltip { get; set; } = string.Empty;
 
+        /// <summary>
+        /// True, wenn am Ort des Dubletten-Ordners kein Papierkorb liegt (NAS, exFAT …) und
+        /// Löschen dort endgültig ist. Beschriftung und Hinweis am Löschknopf richten sich
+        /// danach, damit sie dasselbe sagen wie die Rückfrage.
+        /// </summary>
+        [ObservableProperty]
+        public partial bool DublettenOrdnerOhnePapierkorb { get; set; }
+
         /// <summary>Zählt hoch je Prüfung; eine überholte Prüfung verwirft damit ihr Ergebnis.</summary>
         private int _leerPrüfungStand;
 
@@ -366,6 +382,16 @@ namespace TestImage
         {
             string ordner = DublettenOrdner;
             int stand = ++_leerPrüfungStand;
+
+            // Vor dem Zählen und für sich: Bei grossen Ordnern dauert das Zählen, und so
+            // lange stünde am Löschknopf womöglich noch das Falsche.
+            bool ohnePapierkorb = await Task.Run(
+                () => ByteDublettenService.PapierkorbWarnung(ordner).Length > 0);
+
+            if (stand != _leerPrüfungStand)
+                return;
+
+            DublettenOrdnerOhnePapierkorb = ohnePapierkorb;
 
             var mess = Stopwatch.StartNew();
 
@@ -404,7 +430,10 @@ namespace TestImage
                 DublettenOrdnerRestDateien = 0;
                 DublettenOrdnerRestBytes = 0;
                 DublettenOrdnerRestTooltip = string.Empty;
-                DublettenOrdnerIstLeer = true;
+
+                // Beim Handy-Spiegel kein „Leeren Ordner entfernen": Es träfe nur die
+                // Kopie auf dem PC, der Ordner auf dem Handy bliebe stehen.
+                DublettenOrdnerIstLeer = !IstDublettenOrdnerHandy;
                 AktualisiereLeerHinweis();
                 return;
             }
@@ -436,6 +465,7 @@ namespace TestImage
         /// </summary>
         partial void OnDublettenOrdnerChanged(string value)
         {
+            AktualisiereHandyZustand();
             VerwirfAngezeigteTreffer();
             PlaneDublettenOrdnerNeuLesen();
         }
@@ -575,7 +605,9 @@ namespace TestImage
                 return;
             }
 
-            DublettenLeerHinweis = "Bereit – auf „Byte-Duplikate suchen“ klicken";
+            DublettenLeerHinweis = DublettenTiefenpruefung
+                ? "Bereit – auf „Byte-Duplikate suchen“ klicken"
+                : "Bereit – auf „Gleiche Namen suchen“ klicken";
         }
 
         [ObservableProperty]
@@ -626,12 +658,68 @@ namespace TestImage
         public partial double DublettenLeserate { get; set; }
 
         /// <summary>
-        /// Der Verlauf der Leserate ist zu sehen. Ab einer Suche mit Tiefenprüfung, und
-        /// danach stehen gelassen, damit man ihn nach dem Lauf noch lesen kann. Ohne
-        /// Tiefenprüfung wird kein Inhalt gelesen — dann gäbe es nur eine Nulllinie.
+        /// Der Verlauf ist zu sehen: während einer Suche mit Tiefenprüfung und während
+        /// eines Löschlaufs von selbst, danach nur auf Wunsch (BTN_LeserateVerlauf). Stehen bleiben darf er
+        /// nicht — er nähme der Trefferliste darunter eine ganze Zeile weg. Ohne
+        /// Tiefenprüfung wird kein Inhalt gelesen, dann gäbe es nur eine Nulllinie.
         /// </summary>
         [ObservableProperty]
         public partial bool IsDublettenLeserateSichtbar { get; set; }
+
+        /// <summary>
+        /// Zum letzten Lauf gibt es einen Verlauf, der sich wieder aufklappen lässt.
+        /// Während der Suche false: Da steht er ohnehin offen. Beim Löschen true, weil die
+        /// Verläufe der Suche danebenstehen und man ihn zuklappen können soll.
+        /// </summary>
+        [ObservableProperty]
+        public partial bool IsDublettenLeserateVorhanden { get; set; }
+
+        /// <summary>
+        /// Satz an der Stelle des Verlaufs, wenn der Lauf keinen ergab. Er nennt den Grund
+        /// und, soweit gemessen, dieselbe mittlere Rate wie die Statuszeile — ein sehr
+        /// kurzer Lauf hat durchaus eine Rate, nur keinen Verlauf.
+        /// </summary>
+        [ObservableProperty]
+        public partial string DublettenLeserateLeerHinweis { get; set; } = KeinVerlauf;
+
+        private const string KeinVerlauf = "Kein Verlauf aufgezeichnet";
+
+        private static string LeserateLeerHinweis(ByteDublettenService.Leseprotokoll protokoll)
+        {
+            if (protokoll.GelesenBytes <= 0)
+                return "Kein Verlauf – es wurde nichts gelesen";
+
+            return protokoll.MbProSekunde is double rate
+                ? $"Das Lesen war zu kurz für einen Verlauf – im Schnitt {rate:0} MB/s"
+                : "Das Lesen war zu kurz für einen Verlauf";
+        }
+
+        /// <summary>
+        /// Der Vergleich läuft. Vorher kann noch vom Handy kopiert werden — diese Zeit
+        /// gehört nicht in seinen Verlauf, sie stünde dort als Nulllinie.
+        /// </summary>
+        [ObservableProperty]
+        public partial bool IsDublettenVergleichAktiv { get; set; }
+
+        /// <summary>Zum laufenden oder letzten Lauf gehört ein Verlauf des Vergleichens.</summary>
+        [ObservableProperty]
+        public partial bool IsDublettenVergleichVerlaufVorhanden { get; set; }
+
+        /// <summary>
+        /// Klappt den Verlauf nach einem Lauf zu und lässt ihn abrufbar. Ein Lauf ohne
+        /// eigenen Verlauf ändert nichts — ein von Hand aufgeklappter bleibt offen.
+        /// </summary>
+        private void SchliesseLeserateVerlauf()
+        {
+            if (IsDublettenLeserateVorhanden || !IsDublettenLeserateSichtbar)
+                return;
+
+            IsDublettenLeserateVorhanden = IsHandyKopierVerlaufVorhanden || IsDublettenVergleichVerlaufVorhanden;
+            IsDublettenLeserateSichtbar = false;
+        }
+
+        [RelayCommand]
+        private void CommandExecuteLeserateToggle() => IsDublettenLeserateSichtbar = !IsDublettenLeserateSichtbar;
 
         /// <summary>Sperrt die Commands, solange Suche oder Löschlauf aktiv ist.</summary>
         [ObservableProperty]
@@ -639,6 +727,8 @@ namespace TestImage
         [NotifyPropertyChangedFor(nameof(DublettenTiefenpruefungBedienbar))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteByteDublettenSuchenCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteMarkierteLoeschenCommand))]
+        [NotifyCanExecuteChangedFor(nameof(CommandExecuteAlleDublettenMarkierenCommand))]
+        [NotifyCanExecuteChangedFor(nameof(CommandExecuteKeineDublettenMarkierenCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteReferenzOrdnerHinzufuegenCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteReferenzOrdnerEntfernenCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteReferenzOrdnerEineEbeneHochCommand))]
@@ -691,11 +781,26 @@ namespace TestImage
             }
         }
 
+        /// <summary>
+        /// Warnung über der Trefferliste. Leer = nichts Auffälliges, die Karte ist dann weg.
+        /// Aus der Liste gezählt, damit sie mit dem Löschen der betroffenen Dateien vergeht.
+        /// </summary>
+        public string DublettenAbweichendText
+            => ByteDublettenTreffer.Count(t => t.IstInhaltAbweichend && !t.IstGeloescht) switch
+            {
+                0 => string.Empty,
+                1 => "1 Datei hat gleichen Namen und gleiche Grösse, aber anderen Inhalt",
+                int anzahl => $"{anzahl} Dateien haben gleichen Namen und gleiche Grösse, aber anderen Inhalt"
+            };
+
         private void MeldeMarkierungGeaendert()
         {
+            OnPropertyChanged(nameof(DublettenAbweichendText));
             OnPropertyChanged(nameof(DublettenMarkierteAnzahl));
             OnPropertyChanged(nameof(DublettenMarkierteGroesseText));
             CommandExecuteMarkierteLoeschenCommand.NotifyCanExecuteChanged();
+            CommandExecuteAlleDublettenMarkierenCommand.NotifyCanExecuteChanged();
+            CommandExecuteKeineDublettenMarkierenCommand.NotifyCanExecuteChanged();
         }
 
         private void TrefferGeaendert(object? sender, PropertyChangedEventArgs e)
@@ -803,24 +908,115 @@ namespace TestImage
         /// <summary>Gegenteil von <see cref="IsOrdnerKarteEingeklappt"/>, für die Sichtbarkeit der Kartenzeilen.</summary>
         public bool IsOrdnerKarteOffen => !IsOrdnerKarteEingeklappt;
 
-        partial void OnIsOrdnerKarteEingeklapptChanged(bool value) => Einstellungen.OrdnerKarteEingeklappt = value;
+        /// <summary>
+        /// True, solange die Karte nur für die Treffer zugeklappt ist und nicht vom Nutzer.
+        /// Dieser Zustand wird nicht gespeichert — der Nutzer hat ihn nicht gewählt.
+        /// </summary>
+        private bool _ordnerKarteFürTrefferZu;
+
+        partial void OnIsOrdnerKarteEingeklapptChanged(bool value)
+        {
+            if (!_ordnerKarteFürTrefferZu && !_ordnerKarteFürZugOffen)
+                Einstellungen.OrdnerKarteEingeklappt = value;
+        }
 
         [RelayCommand]
-        private void CommandExecuteOrdnerKarteToggle() => IsOrdnerKarteEingeklappt = !IsOrdnerKarteEingeklappt;
+        private void CommandExecuteOrdnerKarteToggle()
+        {
+            _ordnerKarteFürTrefferZu = false;
+            _ordnerKarteFürZugOffen = false;
+            IsOrdnerKarteEingeklappt = !IsOrdnerKarteEingeklappt;
+        }
+
+        /// <summary>
+        /// True, solange die eingeklappte Karte nur für einen schwebenden Ordner offen
+        /// steht. Auch das hat der Nutzer nicht gewählt und wird nicht gespeichert.
+        /// </summary>
+        private bool _ordnerKarteFürZugOffen;
+
+        /// <summary>
+        /// Zeigt die Ablagezeilen, solange ein Ordner über der Ansicht schwebt. Wird er
+        /// nicht abgelegt, klappt die Karte wieder zu. Während einer laufenden Aufgabe
+        /// bleibt sie zu, weil dann kein Ordner angenommen wird.
+        /// </summary>
+        [RelayCommand]
+        private void CommandExecuteOrdnerKarteBeimZiehen(bool zugLäuft)
+        {
+            if (zugLäuft)
+            {
+                if (!IsOrdnerKarteEingeklappt || IsDublettenAufgabeLäuft)
+                    return;
+
+                _ordnerKarteFürZugOffen = true;
+                IsOrdnerKarteEingeklappt = false;
+            }
+            else if (_ordnerKarteFürZugOffen)
+            {
+                IsOrdnerKarteEingeklappt = true;
+                _ordnerKarteFürZugOffen = false;
+            }
+        }
+
+        /// <summary>
+        /// Nach dem Ablegen bleibt die Karte offen: Dort steht, was gerade gesetzt wurde,
+        /// und oft folgt gleich der Ordner für die andere Seite.
+        /// </summary>
+        private void BehalteOrdnerKarteNachAblegen()
+        {
+            if (!_ordnerKarteFürZugOffen)
+                return;
+
+            _ordnerKarteFürZugOffen = false;
+            _ordnerKarteFürTrefferZu = false;
+        }
+
+        /// <summary>
+        /// Klappt die Ordner-Karte zu, sobald Treffer dastehen. Offen nimmt sie bei der
+        /// Startgrösse des Fensters fast die halbe Höhe, und von der Liste, aus der
+        /// gelöscht wird, bliebe kaum eine Zeile. Woraus gelöscht wird, nennt die
+        /// Kurzfassung im Kartenkopf weiterhin.
+        /// </summary>
+        private void MachePlatzFürTreffer()
+        {
+            if (IsOrdnerKarteEingeklappt)
+                return;
+
+            _ordnerKarteFürTrefferZu = true;
+            IsOrdnerKarteEingeklappt = true;
+        }
+
+        /// <summary>Gegenstück: Sind die Treffer verworfen, werden die Ordner wieder gebraucht.</summary>
+        private void ÖffneOrdnerKarteWieder()
+        {
+            if (!_ordnerKarteFürTrefferZu)
+                return;
+
+            IsOrdnerKarteEingeklappt = false;
+            _ordnerKarteFürTrefferZu = false;
+        }
 
         private bool CanExecuteOrdnerBearbeiten() => !IsDublettenAufgabeLäuft;
 
+        /// <summary>
+        /// Ordnerdialog für die Löschseite. Nimmt auch einen Ordner auf einem per USB
+        /// angeschlossenen Handy an — Begründung und Ablauf bei <see cref="WähleDublettenOrdner"/>.
+        /// </summary>
         [RelayCommand(CanExecute = nameof(CanExecuteOrdnerBearbeiten))]
         private void CommandExecuteDublettenOrdnerWaehlen()
         {
-            var dlg = new Microsoft.Win32.OpenFolderDialog
-            {
-                Title = "Dubletten-Ordner wählen — hieraus wird gelöscht",
-                InitialDirectory = OrdnerOderLeer(DublettenOrdner) ?? AktuellerBildOrdner() ?? string.Empty
-            };
+            if (WähleDublettenOrdner() is not string ordner)
+                return;
 
-            if (dlg.ShowDialog() == true)
-                DublettenOrdner = dlg.FolderName;
+            // Derselbe Ordner noch einmal gewählt: OnDublettenOrdnerChanged feuert dann
+            // nicht. Beim Handy soll die Wahl trotzdem neu abgleichen — man wählt ihn
+            // gerade deshalb erneut, weil auf dem Handy etwas dazugekommen ist.
+            if (string.Equals(DublettenOrdner, ordner, StringComparison.OrdinalIgnoreCase))
+            {
+                LiesDublettenOrdnerNeu();
+                return;
+            }
+
+            DublettenOrdner = ordner;
         }
 
         [RelayCommand(CanExecute = nameof(CanExecuteOrdnerBearbeiten))]
@@ -981,6 +1177,7 @@ namespace TestImage
             if (string.IsNullOrWhiteSpace(ordner) || !Directory.Exists(ordner))
                 return;
 
+            BehalteOrdnerKarteNachAblegen();
             DublettenOrdner = ordner;
 
             // Bewusst über denselben Command wie der Optionswechsel: So gibt es genau
@@ -993,7 +1190,8 @@ namespace TestImage
         /// was auf der Löschseite liegt. Die Einträge sind noch <b>nicht</b> geprüft und
         /// deshalb nicht markierbar; erst die Suche bestätigt echte Duplikate.
         ///
-        /// Bewusst ohne Vorschaubilder. Alle Plattenzugriffe laufen im Hintergrund,
+        /// Die Vorschaubilder lädt erst die sichtbare Zeile nach
+        /// (<see cref="Ansichten.DateiVorschau"/>). Alle Plattenzugriffe laufen im Hintergrund,
         /// eingefügt wird im Zeittakt (<see cref="SetzeTrefferAsync"/>): Auf einer
         /// langsamen Platte würde das Einlesen sonst die Oberfläche blockieren.
         /// </summary>
@@ -1008,6 +1206,9 @@ namespace TestImage
             DublettenStatus = "Ordner wird gelesen …";
             DublettenEinlesenHinweis = "liest …";
             DublettenStatusAuskunft = null;
+
+            // Die Dateien können sich seit dem letzten Einlesen geändert haben.
+            Ansichten.DateiVorschau.Leeren();
 
             // Neuer Ordnerinhalt: Ein früheres Suchergebnis gilt nicht mehr.
             DublettenSucheGelaufen = false;
@@ -1029,6 +1230,11 @@ namespace TestImage
             {
                 bool mitUnterordnern = DublettenMitUnterordnern;
                 bool alleDateitypen = DublettenAlleDateitypen;
+
+                // Handy-Spiegel: erst auf den Stand des Handys bringen, dann wie jeden
+                // anderen Ordner auflisten.
+                if (HandySpiegel.IstSpiegel(ordner) && !await GleicheHandySpiegelAbAsync(ordner, token))
+                    return;
 
                 // Verzeichnis-Auflistung selbst kann auf HDD dauern → in den Hintergrund.
                 var dateien = await Task.Run(
@@ -1113,6 +1319,10 @@ namespace TestImage
             {
                 DublettenFortschritt = 0;
                 DublettenFortschrittUnbestimmt = false;
+
+                // Nur von Belang, wenn vorher vom Handy kopiert wurde.
+                SchliesseLeserateVerlauf();
+
                 IsDublettenAufgabeLäuft = false;
 
                 PruefeDublettenOrdnerLeer();
@@ -1137,6 +1347,8 @@ namespace TestImage
             if (string.IsNullOrWhiteSpace(ordner) || !Directory.Exists(ordner))
                 return;
 
+            BehalteOrdnerKarteNachAblegen();
+
             if (DublettenReferenzOrdner.Contains(ordner, StringComparer.OrdinalIgnoreCase))
             {
                 DublettenStatus = "Dieser Referenzordner ist bereits in der Liste.";
@@ -1147,6 +1359,7 @@ namespace TestImage
             DublettenStatus = $"Referenzordner hinzugefügt: {ordner}";
             AktualisiereLeerHinweis();
             CommandExecuteByteDublettenSuchenCommand.NotifyCanExecuteChanged();
+            VerwirfSuchergebnis();
         }
 
         #endregion
@@ -1169,7 +1382,12 @@ namespace TestImage
             DublettenFortschrittUnbestimmt = true;   // Umfang noch unbekannt
             DublettenRestzeit = string.Empty;
             DublettenLeserate = 0;
+            DublettenLeserateLeerHinweis = KeinVerlauf;
             IsDublettenLeserateSichtbar = DublettenTiefenpruefung;
+            IsDublettenLeserateVorhanden = false;
+            IsHandyKopierVerlaufVorhanden = false;
+            IsDublettenVergleichVerlaufVorhanden = false;
+            IsLoeschVerlaufVorhanden = false;
 
             // Das Urteil des vorigen Laufs gilt nicht mehr, sobald neu gesucht wird.
             LeereGleichstand();
@@ -1219,6 +1437,20 @@ namespace TestImage
                 bool mitUnterordnernImLauf = DublettenMitUnterordnern;
                 bool alleDateitypenImLauf = DublettenAlleDateitypen;
 
+                // Handy-Spiegel: Was seit dem Einlesen auf dem Handy dazukam, soll mit
+                // verglichen werden — und Gelöschtes nicht mehr als Kandidat auftauchen.
+                if (HandySpiegel.IstSpiegel(DublettenOrdner))
+                {
+                    if (!await GleicheHandySpiegelAbAsync(DublettenOrdner, token))
+                        return;
+
+                    // Der Abgleich zählt in Dateien, die Suche in Promille (siehe oben).
+                    DublettenFortschrittMax = 1000;
+                }
+
+                IsDublettenVergleichVerlaufVorhanden = tiefenpruefungImLauf;
+                IsDublettenVergleichAktiv = true;
+
                 var treffer = await ByteDublettenService.FindeByteDublettenAsync(
                     DublettenOrdner,
                     DublettenReferenzOrdner.ToList(),
@@ -1232,12 +1464,17 @@ namespace TestImage
                     protokoll,
                     new Progress<double>(rate => DublettenLeserate = rate));
 
+                DublettenLeserateLeerHinweis = LeserateLeerHinweis(protokoll);
+
                 token.ThrowIfCancellationRequested();
 
                 // Im Zeittakt wie beim Einlesen: Tausende Treffer am Stück eingefügt
                 // hielten die Oberfläche an.
                 var messEinfügen = Stopwatch.StartNew();
-                var (fertig, längsteBlockade) = await SetzeTrefferAsync(treffer, new Vergleichsbestand(
+                
+                // Die Abweichenden zuerst: Zwischen tausenden Dubletten fände sie niemand.
+                var (fertig, längsteBlockade) = await SetzeTrefferAsync(
+                    protokoll.Abweichende.Concat(treffer).ToList(), new Vergleichsbestand(
                     protokoll.AlleKandidaten, protokoll.AlleReferenzen, nichtLesbar));
                 Debug.WriteLine($"[Dubletten-Suche] Einfügen ({treffer.Count} Treffer): {messEinfügen.ElapsedMilliseconds} ms, längste Blockade {längsteBlockade} ms");
 
@@ -1247,6 +1484,13 @@ namespace TestImage
                 // Ab jetzt heisst „leere Liste" wirklich „nichts gefunden".
                 DublettenSucheGelaufen = true;
                 AktualisiereLeerHinweis();
+
+                // Ohne Treffer bleibt die Karte offen: Dann ist der nächste Schritt ein
+                // anderer Ordner oder ein anderes Kriterium, und beides steht dort.
+                if (treffer.Count > 0 || protokoll.Abweichende.Count > 0)
+                    MachePlatzFürTreffer();
+                else
+                    ÖffneOrdnerKarteWieder();
 
                 // Gesperrte Dateien ausdrücklich nennen: Sie wurden nicht geprüft und
                 // könnten trotzdem Duplikate sein.
@@ -1273,6 +1517,9 @@ namespace TestImage
                         ? "Keine Duplikate gefunden."
                         : "Keine gleichnamigen Dateien gefunden.")
                     : $"{gefunden} — {DublettenMarkierteGroesseText} können frei werden.")
+                    + (protokoll.Abweichende.Count == 0
+                        ? string.Empty
+                        : $" {protokoll.Abweichende.Count} Datei(en) mit gleichem Namen und gleicher Grösse, aber anderem Inhalt.")
                     + groessenHinweis
                     + zusatz
                     + protokoll.Text;
@@ -1296,6 +1543,10 @@ namespace TestImage
             {
                 DublettenRestzeit = string.Empty;
                 DublettenFortschrittUnbestimmt = false;
+
+                IsDublettenVergleichAktiv = false;
+                SchliesseLeserateVerlauf();
+
                 IsDublettenAufgabeLäuft = false;
 
                 // Stand des Ordners auffrischen – er kann sich seit dem Einlesen
@@ -1318,15 +1569,15 @@ namespace TestImage
         public partial string DublettenGleichstandDetail { get; set; } = string.Empty;
 
         /// <summary>
-        /// True = beide Startordner enthalten dieselben Dateien, auf keiner Seite bleibt
-        /// etwas übrig. Färbt die Zeile grün.
+        /// True = jede Datei des Dubletten-Ordners liegt inhaltsgleich im Referenzbestand.
+        /// Was dort sonst noch liegt, ändert daran nichts. Färbt die Zeile grün.
         /// </summary>
         [ObservableProperty]
-        public partial bool DublettenOrdnerDeckungsgleich { get; set; }
+        public partial bool DublettenOrdnerIstVollständigDrüben { get; set; }
 
         private void LeereGleichstand()
         {
-            DublettenOrdnerDeckungsgleich = false;
+            DublettenOrdnerIstVollständigDrüben = false;
             DublettenGleichstandText = string.Empty;
             DublettenGleichstandDetail = string.Empty;
         }
@@ -1342,9 +1593,9 @@ namespace TestImage
         /// Zahl der Referenzdateien und daraus, wie viele davon überhaupt als Gegenstück
         /// gedient haben.
         ///
-        /// Im Zweifel wird nichts behauptet: Bleibt ein Rest unklar — gesperrte Dateien,
-        /// mehrere Referenzordner, ungeprüfter Inhalt —, nennt die Zeile den Stand, aber
-        /// keine Deckungsgleichheit.
+        /// Die Überschrift beantwortet immer die Frage, die über das Löschen entscheidet:
+        /// Liegt alles auch drüben? Was der Referenzordner darüber hinaus enthält, steht
+        /// nur im Nachsatz — bei einem Sammelordner ist das der Normalfall und kein Mangel.
         /// </summary>
         private void BestimmeOrdnerGleichstand(
             System.Collections.Generic.IReadOnlyList<ByteDublettenTreffer> treffer,
@@ -1386,22 +1637,12 @@ namespace TestImage
 
             int nurRechts = Math.Max(0, rechts - getroffen);
 
-            // „Beide Ordner" setzt genau eine Gegenseite voraus. Gegen mehrere Ordner
-            // verglichen bleibt nur die Teilmengen-Aussage.
-            if (DublettenReferenzOrdner.Count != 1)
-            {
-                DublettenGleichstandText = ohneGegenstueck == 0
-                    ? $"Alle {links} Dateien des Dubletten-Ordners liegen im Referenzbestand"
-                    : $"{ohneGegenstueck} von {links} Dateien haben im Referenzbestand kein Gegenstück";
+            bool einReferenzOrdner = DublettenReferenzOrdner.Count == 1;
 
-                DublettenGleichstandDetail =
-                    "Verglichen wurde gegen mehrere Referenzordner – für den Vergleich zweier Ordner darf nur einer eingestellt sein.";
-                return;
-            }
-
-            if (ohneGegenstueck == 0 && nurRechts == 0 && nichtLesbar == 0)
+            // „Beide Ordner" setzt genau eine Gegenseite voraus.
+            if (einReferenzOrdner && ohneGegenstueck == 0 && nurRechts == 0 && nichtLesbar == 0)
             {
-                DublettenOrdnerDeckungsgleich = true;
+                DublettenOrdnerIstVollständigDrüben = true;
                 DublettenGleichstandText = $"Deckungsgleich – beide Ordner enthalten dieselben {links} Dateien";
 
                 // Der Umfang gehört an die Aussage: „Deckungsgleich" heisst nur
@@ -1412,20 +1653,78 @@ namespace TestImage
                 return;
             }
 
-            var teile = new System.Collections.Generic.List<string>();
+            string dateien = alleDateitypenImLauf ? "Dateien" : "Bilddateien";
+            string drüben = einReferenzOrdner ? "im Referenzordner" : "in den Referenzordnern";
+            var sätze = new System.Collections.Generic.List<string>();
 
-            if (ohneGegenstueck > 0)
-                teile.Add($"{ohneGegenstueck} nur im Dubletten-Ordner");
+            if (ohneGegenstueck == 0)
+            {
+                DublettenOrdnerIstVollständigDrüben = true;
+                DublettenGleichstandText = links == 1
+                    ? $"Die eine Datei liegt auch {drüben}"
+                    : $"Alle {links} {dateien} liegen auch {drüben}";
 
-            if (nurRechts > 0)
-                teile.Add($"{nurRechts} nur im Referenzordner");
+                sätze.Add(KopieSatz(treffer));
+            }
+            else
+            {
+                DublettenGleichstandText =
+                    protokoll.Abweichende.Count == 0
+                        ? $"{ohneGegenstueck} von {links} {dateien} ohne Gegenstück {drüben}"
+                        : $"{ohneGegenstueck} von {links} {dateien} fehlen {drüben} oder sind dort anders";
+            }
 
             if (nichtLesbar > 0)
-                teile.Add($"{nichtLesbar} gesperrt und ungeprüft");
+                sätze.Add($"{nichtLesbar} Datei(en) waren gesperrt und wurden nicht geprüft.");
 
-            DublettenGleichstandText = "Nicht deckungsgleich – " + string.Join(", ", teile);
-            DublettenGleichstandDetail =
-                $"Dubletten-Ordner {links} Dateien, Referenzordner {rechts} Dateien.";
+            if (nurRechts > 0)
+                sätze.Add(nurRechts == 1
+                    ? $"Ausserdem liegt {drüben} noch eine andere Datei."
+                    : $"Ausserdem liegen {drüben} noch {nurRechts} andere {dateien}.");
+
+            sätze.Add(UmfangSatz(mitUnterordnernImLauf, alleDateitypenImLauf));
+
+            DublettenGleichstandDetail = string.Join(" ", sätze.Where(satz => satz.Length > 0));
+        }
+
+        /// <summary>
+        /// Nennt den Ordner im Bestand, der eine 1:1-Kopie des Dubletten-Ordners enthält:
+        /// jede Datei am selben Platz unter derselben Wurzel. Leer, wenn die Gegenstücke
+        /// verstreut liegen oder anders heissen.
+        /// </summary>
+        private string KopieSatz(System.Collections.Generic.IReadOnlyList<ByteDublettenTreffer> treffer)
+        {
+            string? wurzel = null;
+
+            foreach (var t in treffer)
+            {
+                string ende = "\\" + RelativerPfad(DublettenOrdner, t.DublettenDatei);
+                if (!t.ReferenzDatei.EndsWith(ende, StringComparison.OrdinalIgnoreCase))
+                    return string.Empty;
+
+                string hier = t.ReferenzDatei.Substring(0, t.ReferenzDatei.Length - ende.Length);
+                if (wurzel is not null && !string.Equals(wurzel, hier, StringComparison.OrdinalIgnoreCase))
+                    return string.Empty;
+
+                wurzel = hier;
+            }
+
+            if (wurzel is null)
+                return string.Empty;
+
+            // Ab dem Referenzordner genannt: Der volle Pfad wäre in der Zeile zu lang.
+            string kopie = wurzel;
+            foreach (string referenz in DublettenReferenzOrdner)
+            {
+                string relativ = RelativerPfad(referenz, wurzel);
+                if (relativ == ".")
+                    return "Jede Datei liegt dort im selben Unterordner.";
+
+                if (!Path.IsPathRooted(relativ) && !relativ.StartsWith("..", StringComparison.Ordinal))
+                    kopie = relativ;
+            }
+
+            return $"Der Ordner „{kopie}“ dort ist eine 1:1-Kopie.";
         }
 
         /// <summary>
@@ -1465,7 +1764,7 @@ namespace TestImage
             string was = alleDateitypen ? "alle Dateitypen" : "nur Bilddateien";
             string wo = mitUnterordnern ? "mit allen Unterordnern" : "nur in der obersten Ebene";
 
-            return $"Verglichen wurde {was}, {wo}.";
+            return $"Verglichen wurden {was}, {wo}.";
         }
 
         private static string RelativerPfad(string wurzel, string datei)
@@ -1496,15 +1795,32 @@ namespace TestImage
 
         #region Markierung
 
-        [RelayCommand]
+        /// <summary>
+        /// Nur, wenn es noch etwas zu markieren gibt. Gelöschte und ungeprüfte Einträge
+        /// zählen nicht: Nach einem vollständigen Löschlauf stehen die Zeilen noch da,
+        /// aber keine davon lässt sich markieren.
+        /// </summary>
+        private bool CanExecuteAlleDublettenMarkieren()
+            => !IsDublettenAufgabeLäuft
+               && ByteDublettenTreffer.Any(t => !t.IstMarkiert && t.IstBestaetigt
+                                                && !t.IstInhaltAbweichend && !t.IstGeloescht);
+
+        [RelayCommand(CanExecute = nameof(CanExecuteAlleDublettenMarkieren))]
         private void CommandExecuteAlleDublettenMarkieren()
         {
             // Nur bestätigte Duplikate – ungeprüfte Auflistungseinträge bleiben unberührt.
-            foreach (var t in ByteDublettenTreffer.Where(t => t.IstBestaetigt && !t.IstGeloescht))
+            // Dateien mit anderem Inhalt sind keine; die markiert man einzeln.
+            foreach (var t in ByteDublettenTreffer.Where(
+                         t => t.IstBestaetigt && !t.IstInhaltAbweichend && !t.IstGeloescht))
                 t.IstMarkiert = true;
         }
 
-        [RelayCommand]
+        /// <summary>Nur, wenn etwas markiert ist — dieselbe Zählung wie beim Löschknopf.</summary>
+        private bool CanExecuteKeineDublettenMarkieren()
+            => !IsDublettenAufgabeLäuft
+               && ByteDublettenTreffer.Any(t => t.IstMarkiert && t.IstBestaetigt && !t.IstGeloescht);
+
+        [RelayCommand(CanExecute = nameof(CanExecuteKeineDublettenMarkieren))]
         private void CommandExecuteKeineDublettenMarkieren()
         {
             foreach (var t in ByteDublettenTreffer)
@@ -1567,6 +1883,24 @@ namespace TestImage
                       : $"\nBei {abweichend} davon ist das Gegenstück im Bestand sogar\n"
                         + "unterschiedlich gross — dort ist es sicher nicht dieselbe Datei.");
 
+            int andererInhalt = zuLoeschen.Count(t => t.IstInhaltAbweichend);
+            if (andererInhalt > 0)
+            {
+                namensWarnung += $"\n\nACHTUNG — {andererInhalt} Datei(en) davon haben einen anderen Inhalt\n"
+                                 + "als ihr Gegenstück im Bestand. Das sind keine Dubletten.";
+            }
+
+            // Handy-Spiegel: Gelöscht wird auf dem Handy, nicht im Spiegel — eigener
+            // Lauf mit eigener Rückfrage. Die Treffer müssen dafür alle im Spiegel
+            // liegen; der Löschlauf rechnet ihre Pfade auf das Handy um.
+            if (HandySpiegel.IstSpiegel(DublettenOrdner)
+                && zuLoeschen.All(t => t.DublettenDatei.StartsWith(
+                       DublettenOrdner.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)))
+            {
+                await LöscheAufDemHandyAsync(zuLoeschen, DublettenOrdner, namensWarnung, token);
+                return;
+            }
+
             // Ohne Papierkorb (NAS, exFAT …) eine andere Frage, nicht dieselbe mit einem
             // Nachsatz: Eine Warnung ganz unten widerspräche dem „Nichts wird endgültig
             // gelöscht" samt Anleitung zum Zurückholen darüber und ginge neben ihm unter.
@@ -1616,6 +1950,8 @@ namespace TestImage
 
             try
             {
+                BeginneLöschVerlauf();
+
                 foreach (var treffer in zuLoeschen)
                 {
                     token.ThrowIfCancellationRequested();
@@ -1639,6 +1975,7 @@ namespace TestImage
                             treffer.IstGeloescht = true;
                             treffer.IstMarkiert = false;
                             weg++;
+                            _löschAnzahl++;
                         }
                     }
                     catch (OperationCanceledException)
@@ -1657,7 +1994,7 @@ namespace TestImage
 
                     DublettenFortschritt = ++erledigt;
                     DublettenStatus =
-                        $"Wird {wohin} … {erledigt} von {zuLoeschen.Count}";
+                        $"Wird {wohin} … {erledigt} von {zuLoeschen.Count}" + LöschRateZusatz();
                     DublettenRestzeit = SchaetzeRestzeit(uhr.Elapsed, erledigt, zuLoeschen.Count);
                 }
 
@@ -1667,9 +2004,10 @@ namespace TestImage
                         ? "Windows hätte sie endgültig gelöscht statt in den Papierkorb gelegt"
                         : $"{nichtImPapierkorb} davon hätte Windows endgültig gelöscht statt in den Papierkorb gelegt, die übrigen gesperrt oder Referenzdatei fehlt";
 
-                DublettenStatus = fehler == 0
+                DublettenStatus = (fehler == 0
                     ? $"{weg} Dublette(n) {wohin}."
-                    : $"{weg} {(ohnePapierkorb ? "gelöscht" : "verschoben")}, {fehler} übersprungen ({gründe}).";
+                    : $"{weg} {(ohnePapierkorb ? "gelöscht" : "verschoben")}, {fehler} übersprungen ({gründe}).")
+                    + LöschSchnittZusatz();
             }
             catch (OperationCanceledException)
             {
@@ -1680,6 +2018,7 @@ namespace TestImage
             }
             finally
             {
+                BeendeLöschVerlauf();
                 DublettenRestzeit = string.Empty;
                 DublettenFortschritt = 0;
                 MeldeMarkierungGeaendert();

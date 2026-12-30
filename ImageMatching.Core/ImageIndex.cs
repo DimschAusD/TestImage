@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace ImageMatching.Core;
@@ -51,6 +52,25 @@ public sealed class ImageIndex
 {
     private readonly Dictionary<string, IndexEntry> _entries =
         new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Dateien, die sich nicht als Bild laden liessen (leer, abgebrochener Download, Text
+    /// statt Bild), mit Grösse und Änderungszeit zum Zeitpunkt des Scheiterns. Sie werden
+    /// übersprungen, bis sich eines von beiden ändert. Schlüssel ist der volle Pfad, unter
+    /// <see cref="_eintragSperre"/> zu benutzen.
+    /// </summary>
+    private readonly Dictionary<string, (long Groesse, long Ticks)> _unlesbar =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Wie viele Dateien des Ordners als unlesbar gemerkt sind.</summary>
+    public int Unlesbare
+    {
+        get
+        {
+            lock (_eintragSperre)
+                return _unlesbar.Count;
+        }
+    }
 
     private readonly IImageDescriptor _descriptor;
     private readonly IImageTagger? _tagger;
@@ -112,13 +132,44 @@ public sealed class ImageIndex
         if (cache is null || cache.Version != CacheVersion)
             return Math.Max(1, bilder.Count);
 
-        // Nur Einträge genau dieses Ordners: Fremde aus einer mitkopierten Cache-Datei
-        // verwirft Load ohnehin, und Unterordner indexiert ein Lauf hier nicht.
+        // Nur Einträge genau dieses Ordners; Unterordner indexiert ein Lauf hier nicht.
         var eintraege = new Dictionary<string, EintragKopf>(StringComparer.OrdinalIgnoreCase);
+        List<EintragKopf>? fremde = null;
         foreach (EintragKopf e in cache.Entries)
         {
             if (string.Equals(Path.GetDirectoryName(e.Path), ordner, StringComparison.OrdinalIgnoreCase))
                 eintraege[e.Path] = e;
+            else
+                (fremde ??= new()).Add(e);
+        }
+
+        // Fremde Einträge zählen, wenn Load sie übernehmen würde: gleicher Name, gleiche
+        // Grösse, gleiche Zeit — siehe UebernimmFremde. Die übrigen verwirft Load, sie
+        // zählen auch hier nicht.
+        if (fremde is not null)
+        {
+            var nachName = new Dictionary<string, (string Pfad, long Groesse, long Ticks)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var b in bilder)
+                nachName[Path.GetFileName(b.Pfad)] = b;
+
+            foreach (EintragKopf e in fremde)
+            {
+                if (nachName.TryGetValue(Path.GetFileName(e.Path), out var b)
+                    && b.Groesse == e.FileSize
+                    && b.Ticks == e.LastWriteTicks)
+                {
+                    eintraege.TryAdd(b.Pfad, e);
+                }
+            }
+        }
+
+        // Unlesbare zählen nicht, solange sie unverändert sind — sonst gälte ein Ordner
+        // mit einem kaputten Download nie als fertig.
+        var unlesbar = new Dictionary<string, UnlesbarEintrag>(StringComparer.OrdinalIgnoreCase);
+        foreach (UnlesbarEintrag u in cache.Unlesbar ?? new())
+        {
+            if (ordner is not null && !string.IsNullOrEmpty(u.Datei))
+                unlesbar[Path.Combine(ordner, u.Datei)] = u;
         }
 
         int abweichend = 0;
@@ -131,11 +182,18 @@ public sealed class ImageIndex
                 continue;
             }
 
+            if (unlesbar.Remove(b.Pfad, out UnlesbarEintrag? u)
+                && u.FileSize == b.Groesse
+                && u.LastWriteTicks == b.Ticks)
+            {
+                continue;
+            }
+
             abweichend++;
         }
 
         // Was übrig ist, hat kein Bild mehr: gelöscht, verschoben oder umbenannt.
-        return abweichend + eintraege.Count;
+        return abweichend + eintraege.Count + unlesbar.Count;
     }
 
     /// <param name="descriptor">Das Fingerabdruck-Verfahren (Kontur oder CLIP).</param>
@@ -158,11 +216,24 @@ public sealed class ImageIndex
     public int EntfernteEintraege { get; private set; }
 
     /// <summary>
+    /// Wie viele Bilder der letzte <see cref="IndexFolder"/>-Lauf übergangen hat, ohne sie
+    /// als unlesbar zu merken — etwa weil das Laufwerk mittendrin weg war. Sie fehlen im
+    /// Index, ein weiterer Lauf holt sie nach.
+    /// </summary>
+    public int Uebersprungene { get; private set; }
+
+    /// <summary>
     /// Wie viele Einträge der letzte <see cref="Load"/> verworfen hat, weil sie zu einem
-    /// anderen Ordner gehören — Kennzeichen einer mitkopierten Cache-Datei. Nur zur
-    /// Rückmeldung; gefiltert wird ausschliesslich mit <c>nurAusDiesemOrdner</c>.
+    /// anderen Ordner gehören und ihr Bild hier nicht liegt. Nur zur Rückmeldung;
+    /// gefiltert wird ausschliesslich mit <c>nurAusDiesemOrdner</c>.
     /// </summary>
     public int FremdeEintraege { get; private set; }
+
+    /// <summary>
+    /// Wie viele fremde Einträge der letzte <see cref="Load"/> auf diesen Ordner
+    /// umgeschrieben hat (kopierter Ordner, anderer Laufwerksbuchstabe). Nur zur Rückmeldung.
+    /// </summary>
+    public int UebernommeneEintraege { get; private set; }
 
     /// <summary>Schützt <see cref="_entries"/>, wenn mehrere Bilder gleichzeitig laufen.</summary>
     private readonly object _eintragSperre = new();
@@ -201,6 +272,7 @@ public sealed class ImageIndex
         EntfernteEintraege = EntferneVerschwundene();
 
         int done = 0;
+        int uebersprungen = 0;
 
         void Verarbeite(string file)
         {
@@ -214,24 +286,45 @@ public sealed class ImageIndex
             {
                 var info = new FileInfo(file);
 
+                long groesse = info.Length;
+                long ticks = info.LastWriteTimeUtc.Ticks;
+
                 lock (_eintragSperre)
                 {
                     if (_entries.TryGetValue(file, out IndexEntry? existing)
-                        && existing.FileSize == info.Length
-                        && existing.LastWriteTicks == info.LastWriteTimeUtc.Ticks)
+                        && existing.FileSize == groesse
+                        && existing.LastWriteTicks == ticks)
                     {
                         return; // unverändert -> Embedding aus dem Cache behalten
                     }
+
+                    if (_unlesbar.TryGetValue(file, out var u) && u.Groesse == groesse && u.Ticks == ticks)
+                        return; // unverändert unlesbar -> nicht jedes Mal neu versuchen
                 }
 
                 // Laden und Rechnen bewusst ausserhalb der Sperre: Das ist der
                 // langsame Teil, und genau der soll gleichzeitig laufen.
-                RgbImage img = loader(file);
+                //
+                // Nur ein Scheitern beim Laden macht die Datei unlesbar. Versagt das
+                // Beschreiben, liegt es am Netz, nicht am Bild — sonst stünde bei einem
+                // Modellfehler der ganze Ordner als unlesbar da.
+                RgbImage img;
+                try
+                {
+                    img = loader(file);
+                }
+                catch (Exception ex) when (UnlesbareDatei.AmInhaltGescheitert(ex, file, groesse, ticks))
+                {
+                    lock (_eintragSperre)
+                        _unlesbar[file] = (groesse, ticks);
+                    return;
+                }
+
                 var eintrag = new IndexEntry
                 {
                     Path = file,
-                    FileSize = info.Length,
-                    LastWriteTicks = info.LastWriteTimeUtc.Ticks,
+                    FileSize = groesse,
+                    LastWriteTicks = ticks,
                     Descriptor = _descriptor.Describe(img),
                     Hash = PerceptualHash.Compute(img.ToGray()) // Dubletten immer über Kontur/Grau
                 };
@@ -239,11 +332,17 @@ public sealed class ImageIndex
                 lock (_eintragSperre)
                 {
                     _entries[file] = eintrag;
+                    _unlesbar.Remove(file);
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // Abbruch während des Ladens: kein Fehler am Bild.
             }
             catch
             {
-                // Beschädigte oder nicht lesbare Dateien überspringen.
+                // Nicht lesbare Dateien überspringen.
+                Interlocked.Increment(ref uebersprungen);
             }
         }
 
@@ -262,11 +361,18 @@ public sealed class ImageIndex
             // Der Abbruch wird bewusst nicht an ParallelOptions gegeben: Sonst würde
             // eine Ausnahme fliegen. Stattdessen steigt jeder Durchlauf für sich aus,
             // und das bereits Indexierte bleibt erhalten – wie im Einzelbetrieb.
+            //
+            // Die Dateien werden einzeln der Reihe nach ausgegeben. Eine Liste zerlegte
+            // Parallel.ForEach sonst in weit auseinanderliegende Abschnitte, je Faden
+            // einen, und der Lesekopf einer Drehplatte spränge quer durch den Ordner —
+            // umso weiter, je mehr Bilder darin liegen.
             Parallel.ForEach(
-                files,
+                Partitioner.Create(files, EnumerablePartitionerOptions.NoBuffering),
                 new ParallelOptions { MaxDegreeOfParallelism = maxParallel },
                 Verarbeite);
         }
+
+        Uebersprungene = uebersprungen;
 
         // Tags mit aktuellem Tagger/Schwelle auffrischen – auch für übersprungene,
         // unveränderte Bilder. Nutzt das bereits gespeicherte Embedding, daher
@@ -308,6 +414,16 @@ public sealed class ImageIndex
 
             foreach (string pfad in verschwunden)
                 _entries.Remove(pfad);
+
+            // Gemerkte unlesbare Dateien nach derselben Regel; sie zählen nicht als
+            // entfernte Einträge, es waren nie welche.
+            var weg = _unlesbar.Keys
+                .Where(p => System.IO.Path.GetDirectoryName(p) is { Length: > 0 } o
+                            && Directory.Exists(o)
+                            && !File.Exists(p))
+                .ToList();
+            foreach (string pfad in weg)
+                _unlesbar.Remove(pfad);
         }
 
         return verschwunden.Count;
@@ -454,8 +570,40 @@ public sealed class ImageIndex
 
     public void Save(string path)
     {
-        using FileStream fs = File.Create(path);
-        JsonSerializer.Serialize(fs, new CacheFile { Version = CacheVersion, Entries = _entries.Values.ToList() });
+        // Unlesbare relativ zur Cache-Datei, anders als die Einträge: So gelten sie auch
+        // in einem kopierten Ordner oder unter anderem Laufwerksbuchstaben ohne Umweg.
+        // Ältere Fassungen kennen das Feld nicht und überlesen es.
+        List<UnlesbarEintrag>? unlesbar = null;
+        lock (_eintragSperre)
+        {
+            if (_unlesbar.Count > 0)
+            {
+                string ordner = Path.GetDirectoryName(Path.GetFullPath(path)) ?? "";
+                unlesbar = _unlesbar
+                    .Select(kv => new UnlesbarEintrag
+                    {
+                        Datei = Path.GetRelativePath(ordner, kv.Key),
+                        FileSize = kv.Value.Groesse,
+                        LastWriteTicks = kv.Value.Ticks,
+                    })
+                    .ToList();
+            }
+        }
+
+        // Erst daneben schreiben, dann tauschen: Verschwindet das Laufwerk mitten im
+        // Schreiben, bleibt der alte Index heil statt halb überschrieben.
+        string neu = path + ".neu";
+        try
+        {
+            using (FileStream fs = File.Create(neu))
+                JsonSerializer.Serialize(fs, new CacheFile { Version = CacheVersion, Entries = _entries.Values.ToList(), Unlesbar = unlesbar });
+            File.Move(neu, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(neu); } catch { }
+            throw;
+        }
     }
 
     /// <param name="nurAusDiesemOrdner">
@@ -470,13 +618,22 @@ public sealed class ImageIndex
     /// deren Datei am Herkunftsort noch liegt, und rührt einen fehlenden Ordner absichtlich
     /// nicht an.
     ///
+    /// Verworfen wird nur, was sich nicht übernehmen lässt: Liegt das Bild mit gleichem
+    /// Namen, gleicher Grösse und gleicher Zeit hier, wird der Eintrag auf diesen Ordner
+    /// umgeschrieben (<see cref="UebernimmFremde"/>). So bleibt ein kopierter Ordner oder
+    /// eine Platte unter anderem Laufwerksbuchstaben indexiert, und doppelt steht trotzdem
+    /// nichts im Index, weil der alte Pfad ersetzt und nicht ergänzt wird.
+    ///
     /// Vorgabe <c>false</c>, also unverändertes Verhalten: Wer die Cache-Datei bewusst
     /// ausserhalb der Bilder ablegt, verlöre sonst mit einem Schlag den ganzen Index.
     /// </param>
     public void Load(string path, bool nurAusDiesemOrdner = false)
     {
         _entries.Clear();
+        lock (_eintragSperre)
+            _unlesbar.Clear();
         FremdeEintraege = 0;
+        UebernommeneEintraege = 0;
         if (!File.Exists(path)) return;
 
         string? wurzel = null;
@@ -499,20 +656,83 @@ public sealed class ImageIndex
             if (cache is null || cache.Version != CacheVersion)
                 return; // veraltetes Format/Version -> Index neu aufbauen
 
+            List<IndexEntry>? fremde = null;
             foreach (IndexEntry e in cache.Entries)
             {
                 if (wurzel is not null && !LiegtUnterhalb(e.Path, wurzel))
                 {
-                    FremdeEintraege++;
+                    (fremde ??= new()).Add(e);
                     continue;
                 }
 
                 _entries[e.Path] = e;
             }
+
+            if (cache.Unlesbar is { Count: > 0 })
+            {
+                string ordner = Path.GetDirectoryName(Path.GetFullPath(path)) ?? "";
+                lock (_eintragSperre)
+                {
+                    foreach (UnlesbarEintrag u in cache.Unlesbar)
+                    {
+                        if (!string.IsNullOrEmpty(u.Datei))
+                            _unlesbar[Path.GetFullPath(Path.Combine(ordner, u.Datei))] = (u.FileSize, u.LastWriteTicks);
+                    }
+                }
+            }
+
+            // Erst nach den eigenen: Ein eigener Eintrag zum selben Bild hat Vorrang.
+            if (fremde is not null)
+                UebernimmFremde(fremde, wurzel!);
         }
         catch
         {
             // beschädigter oder alter Cache -> einfach neu aufbauen
+        }
+    }
+
+    private static readonly EnumerationOptions NurDieserOrdner = new()
+    {
+        RecurseSubdirectories = false,
+        IgnoreInaccessible = true,
+        AttributesToSkip = 0,
+    };
+
+    /// <summary>
+    /// Schreibt fremde Einträge auf <paramref name="wurzel"/> um, wenn dort ein Bild mit
+    /// gleichem Namen, gleicher Grösse und gleicher Änderungszeit liegt — dann ist es
+    /// dasselbe Bild, und der Merkmalsvektor gehört zum Inhalt, nicht zum Pfad. Der
+    /// Explorer behält beim Kopieren die Änderungszeit bei. Der Ordner wird dafür einmal
+    /// aufgelistet, nicht je Eintrag nachgefragt.
+    /// </summary>
+    private void UebernimmFremde(List<IndexEntry> fremde, string wurzel)
+    {
+        var dateien = new Dictionary<string, FileInfo>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (FileInfo f in new DirectoryInfo(wurzel).EnumerateFiles("*", NurDieserOrdner))
+                dateien[f.Name] = f;
+        }
+        catch
+        {
+            // Ordner nicht lesbar: verwerfen wie bisher.
+        }
+
+        foreach (IndexEntry e in fremde)
+        {
+            if (dateien.TryGetValue(Path.GetFileName(e.Path), out FileInfo? f)
+                && f.Length == e.FileSize
+                && f.LastWriteTimeUtc.Ticks == e.LastWriteTicks
+                && !_entries.ContainsKey(f.FullName))
+            {
+                e.Path = f.FullName;
+                _entries[e.Path] = e;
+                UebernommeneEintraege++;
+            }
+            else
+            {
+                FremdeEintraege++;
+            }
         }
     }
 
@@ -540,6 +760,10 @@ public sealed class ImageIndex
     {
         public int Version { get; set; }
         public List<IndexEntry> Entries { get; set; } = new();
+
+        /// <summary>Unlesbare Dateien; fehlt, solange es keine gibt.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public List<UnlesbarEintrag>? Unlesbar { get; set; }
     }
 
     /// <summary>Dieselbe Datei wie <see cref="CacheFile"/>, nur das für den Abgleich Nötige.</summary>
@@ -547,6 +771,15 @@ public sealed class ImageIndex
     {
         public int Version { get; set; }
         public List<EintragKopf> Entries { get; set; } = new();
+        public List<UnlesbarEintrag>? Unlesbar { get; set; }
+    }
+
+    /// <summary>Eine unlesbare Datei, mit Pfad relativ zum Ordner der Cache-Datei.</summary>
+    private sealed class UnlesbarEintrag
+    {
+        public string Datei { get; set; } = "";
+        public long FileSize { get; set; }
+        public long LastWriteTicks { get; set; }
     }
 
     private sealed class EintragKopf

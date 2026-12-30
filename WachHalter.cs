@@ -50,5 +50,12 @@ namespace TestImage
                 ? Ausführungszustand.Dauerhaft | Ausführungszustand.SystemNötig
                 : Ausführungszustand.Dauerhaft);
         }
+
+        /// <summary>
+        /// Hält Windows wach, solange der rufende Faden lebt. Für Läufe mit eigenem Faden:
+        /// Sie kommen damit dem Zustand des UI-Fadens nicht in die Quere.
+        /// </summary>
+        internal static void HalteFadenWach()
+            => SetThreadExecutionState(Ausführungszustand.Dauerhaft | Ausführungszustand.SystemNötig);
     }
 }

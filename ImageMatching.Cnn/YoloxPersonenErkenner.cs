@@ -18,8 +18,11 @@ public sealed record PersonenFund(float X, float Y, float Breite, float Hoehe, f
 ///
 /// Eingabe des Netzes: 640×640, Kanäle B, G, R, Werte 0…255 ohne Normierung. Das Bild
 /// sitzt oben links, der Rest ist mit Grau 114 aufgefüllt — so wie YOLOX trainiert wurde.
+/// Das Netz besteht nur aus Faltungen und rechnet darum auch kleinere Flächen: Der graue
+/// Rest fällt weg, bis auf das Auffüllen zur nächsten durch 32 teilbaren Seite
+/// (<see cref="MitFreierGroesse"/>). Das spart bei Hochformat rund ein Drittel der Zeit.
 ///
-/// Ausgabe: 8400 Vorschläge auf drei Rastern (Schrittweite 8, 16, 32). Je Vorschlag
+/// Ausgabe: Vorschläge auf drei Rastern (Schrittweite 8, 16, 32), bei 640×640 sind es 8400. Je Vorschlag
 /// Mittelpunkt und Grösse relativ zur Rasterzelle, die Objektwahrscheinlichkeit und 80
 /// Klassenwahrscheinlichkeiten. Die Sicherheit für „Person" ist Objekt × Klasse 0.
 ///
@@ -53,6 +56,9 @@ public sealed class YoloxPersonenErkenner : IDisposable
     private readonly InferenceSession _session;
     private readonly string _eingang;
 
+    /// <summary>True, wenn das Netz auch kleinere Flächen als 640×640 annimmt.</summary>
+    private readonly bool _freieGroesse;
+
     /// <param name="rechenFaeden">
     /// 0 = ONNX Runtime verteilt einen Aufruf selbst auf die Kerne (schnellste Antwort für
     /// ein einzelnes Bild). 1 = jeder Aufruf rechnet nur im Faden des Aufrufers — für
@@ -60,17 +66,47 @@ public sealed class YoloxPersonenErkenner : IDisposable
     /// </param>
     public YoloxPersonenErkenner(string modellPfad, int rechenFaeden = 0)
     {
+        // Nur Fehler melden: Die Modelldatei nennt auch für die Ausgabe eine feste Grösse, und
+        // ONNX Runtime warnte sonst bei jeder kleineren Fläche.
+        using var optionen = new SessionOptions { LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR };
         if (rechenFaeden > 0)
+            optionen.IntraOpNumThreads = rechenFaeden;
+
+        if (MitFreierGroesse(File.ReadAllBytes(modellPfad)) is { } frei)
         {
-            using var optionen = new SessionOptions { IntraOpNumThreads = rechenFaeden };
-            _session = new InferenceSession(modellPfad, optionen);
-        }
-        else
-        {
-            _session = new InferenceSession(modellPfad);
+            try
+            {
+                _session = new InferenceSession(frei, optionen);
+                _freieGroesse = true;
+            }
+            catch (OnnxRuntimeException)
+            {
+                // Dann mit der festen Grösse aus der Datei.
+            }
         }
 
+        _session ??= new InferenceSession(modellPfad, optionen);
         _eingang = _session.InputMetadata.Keys.First();
+    }
+
+    /// <summary>
+    /// Die Modelldatei legt den Eingang auf [1, 3, 640, 640] fest. Hier werden die beiden 640
+    /// im Speicher durch freie Masse („h", „w") ersetzt; die Datei bleibt unverändert. Null,
+    /// wenn die Form nicht genau einmal vorkommt (andere Modelldatei) — dann gilt 640×640.
+    /// </summary>
+    private static byte[]? MitFreierGroesse(byte[] modell)
+    {
+        // Protobuf, je Mass 0x0A + Länge: feste Masse als 0x08 + Zahl (640 = 0x80 0x05), freie
+        // als 0x12 + Textlänge + Text. Beides ist gleich lang, sonst passten die Längen davor nicht mehr.
+        ReadOnlySpan<byte> fest = [0x0A, 2, 8, 1, 0x0A, 2, 8, 3, 0x0A, 3, 8, 0x80, 5, 0x0A, 3, 8, 0x80, 5];
+        ReadOnlySpan<byte> frei = [0x0A, 3, 0x12, 1, (byte)'h', 0x0A, 3, 0x12, 1, (byte)'w'];
+
+        int stelle = modell.AsSpan().IndexOf(fest);
+        if (stelle < 0 || modell.AsSpan(stelle + 1).IndexOf(fest) >= 0)
+            return null;
+
+        frei.CopyTo(modell.AsSpan(stelle + fest.Length - frei.Length));
+        return modell;
     }
 
     /// <summary>
@@ -83,17 +119,21 @@ public sealed class YoloxPersonenErkenner : IDisposable
         int w = Math.Min(bild.Width, Groesse);
         int h = Math.Min(bild.Height, Groesse);
 
-        var tensor = new DenseTensor<float>(new[] { 1, 3, Groesse, Groesse });
+        // Auf 32 aufgerundet: die gröbste Schrittweite des Netzes.
+        int netzBreite = _freieGroesse ? (w + 31) / 32 * 32 : Groesse;
+        int netzHoehe = _freieGroesse ? (h + 31) / 32 * 32 : Groesse;
+
+        var tensor = new DenseTensor<float>(new[] { 1, 3, netzHoehe, netzBreite });
         var puffer = tensor.Buffer.Span;
         puffer.Fill(Fuellgrau);
 
-        int ebene = Groesse * Groesse;
+        int ebene = netzBreite * netzHoehe;
         for (int y = 0; y < h; y++)
         {
             for (int x = 0; x < w; x++)
             {
                 int q = (y * bild.Width + x) * 3;   // R, G, B
-                int z = y * Groesse + x;
+                int z = y * netzBreite + x;
                 puffer[z] = bild.Pixels[q + 2];             // B
                 puffer[ebene + z] = bild.Pixels[q + 1];     // G
                 puffer[2 * ebene + z] = bild.Pixels[q];     // R
@@ -108,10 +148,9 @@ public sealed class YoloxPersonenErkenner : IDisposable
         int i = 0;
         foreach (int schritt in new[] { 8, 16, 32 })
         {
-            int zellen = Groesse / schritt;
-            for (int gy = 0; gy < zellen; gy++)
+            for (int gy = 0; gy < netzHoehe / schritt; gy++)
             {
-                for (int gx = 0; gx < zellen; gx++, i++)
+                for (int gx = 0; gx < netzBreite / schritt; gx++, i++)
                 {
                     float objekt = aus[0, i, 4];
                     float sicherheit = objekt * aus[0, i, 5];

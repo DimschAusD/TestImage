@@ -183,6 +183,10 @@ publish/
 # "Ein Verteilpaket bauen". Rund 38 MB Build-Ausgabe, gehoert nicht ins Repo.
 veroeffentlichung/
 
+# Fertige Installer (Installer\Paket-bauen.ps1): Setup fuers Release, Update und Komplettpaket
+# mit den privaten Plugins. Gehoeren alle nicht ins Repo.
+Pakete/
+
 # Publish Web Output
 *.[Pp]ublish.xml
 *.azurePubxml
@@ -385,3 +389,8 @@ lib/*.dll
 lib/*.xml
 lib/Plugins/
 **/Ocr.Nativ.dll
+
+# Haltungs-Plugin aus dem Projekt Koerperhaltung, privat wie das OCR-Plugin. In lib\ decken
+# es die Zeilen darueber schon ab; diese gelten, falls es einmal anderswo liegt.
+**/Haltung.Nativ.dll
+**/Haltung.Vertrag.dll

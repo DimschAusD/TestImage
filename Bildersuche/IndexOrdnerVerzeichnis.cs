@@ -12,7 +12,7 @@ namespace TestImage.Bildersuche
     /// Grundlage für die Suche über mehrere Ordner und für die Ordnerzahl in den
     /// Einstellungen.
     ///
-    /// Die Liste liegt neben der Anwendung, nicht bei den Bildern: Sie beschreibt, was
+    /// Die Liste liegt im Datenordner der Anwendung, nicht bei den Bildern: Sie beschreibt, was
     /// dieser Rechner kennt, und soll beim Verschieben von Bilderordnern nicht
     /// mitwandern. Aufgebaut wie die Wasserzeichen-Muster.
     /// </summary>
@@ -22,8 +22,7 @@ namespace TestImage.Bildersuche
 
         private static List<IndexOrdnerEintrag>? _eintraege;
 
-        internal static string Pfad =>
-            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, DateiName);
+        internal static string Pfad => Datenordner.Datei(DateiName);
 
         /// <summary>
         /// Alle bekannten Ordner, neueste zuerst. <see cref="IndexOrdnerEintrag.Existiert"/>
@@ -64,11 +63,36 @@ namespace TestImage.Bildersuche
             return liste.OrderByDescending(e => e.Stand).ToList();
         }
 
-        /// <summary>Anzahl der Ordner, die tatsächlich noch da sind.</summary>
-        internal static int AnzahlVorhanden() => Alle().Count(e => e.Existiert);
+        /// <summary>Anzahl der Ordner, die nach der letzten Prüfung noch da sind.</summary>
+        internal static int AnzahlVorhanden() => Alle(pruefen: false).Count(e => e.Existiert);
 
-        /// <summary>Bilder über alle vorhandenen Ordner.</summary>
-        internal static int BilderGesamt() => Alle().Where(e => e.Existiert).Sum(e => e.Bilder);
+        /// <summary>Bilder über alle Ordner, die nach der letzten Prüfung noch da sind.</summary>
+        internal static int BilderGesamt() => Alle(pruefen: false).Where(e => e.Existiert).Sum(e => e.Bilder);
+
+        /// <summary>
+        /// Fragt für jeden Ordner das Dateisystem, ändert aber nichts: Der Aufrufer trägt
+        /// das Ergebnis im UI-Faden ein. Nur im Hintergrund zu rufen — auf einem
+        /// Netzlaufwerk oder einer schlafenden Platte dauert eine Runde Sekunden.
+        ///
+        /// Jedes Laufwerk wird vorab einmal gefragt. Fehlt es, gilt das für alle seine
+        /// Ordner, sonst wartete jeder einzelne auf den Zeitablauf einer getrennten Freigabe.
+        /// </summary>
+        internal static bool[] PruefeVorhanden(IReadOnlyList<IndexOrdnerEintrag> eintraege)
+        {
+            var erreichbar = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+            return eintraege.Select(e =>
+            {
+                string wurzel = Path.GetPathRoot(e.Pfad) ?? string.Empty;
+                if (!erreichbar.TryGetValue(wurzel, out bool da))
+                {
+                    da = Laufwerkskunde.IstErreichbar(e.Pfad);
+                    erreichbar[wurzel] = da;
+                }
+
+                return da && IstVorhanden(e.Pfad);
+            }).ToArray();
+        }
 
         /// <summary>
         /// Nimmt einen Ordner auf oder frischt ihn auf. Wird nach dem Indexieren gerufen —
@@ -97,6 +121,9 @@ namespace TestImage.Bildersuche
             }
             else
             {
+                // Oben eben nachgesehen: Ordner und Indexdatei sind da.
+                vorhanden.Existiert = true;
+
                 // Bilderzahl 0 heisst „nur nachgetragen, nicht frisch gezählt" –
                 // dann den bekannten Wert behalten statt ihn zu überschreiben.
                 if (bilder > 0)

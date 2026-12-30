@@ -12,6 +12,7 @@
     DragOver="Fenster_DragOver"
     Drop="Fenster_Drop"
     Loaded="Fenster_Geladen"
+    PreviewDragOver="Fenster_PreviewDragOver"
     ResizeMode="CanResize"
     SizeToContent="Width"
     ShowInTaskbar="False"
@@ -149,11 +150,11 @@
         waagerechte Rollleiste zum Vorschein, statt dass das Fenster die nötige Breite
         annimmt.
 
-        Der senkrechte Balken steht dagegen auf „Visible" statt „Auto": Bei „Auto"
-        misst SizeToContent="Width" das Fenster ohne ihn, der Balken erscheint erst
-        danach und nimmt dem Inhalt seine Breite wieder weg — die Werkzeugleiste
-        wäre erneut rechts angeschnitten. Der Inhalt ist ohnehin länger als das
-        Fenster, der Balken also praktisch immer da.
+        Senkrecht ebenfalls „Disabled": Das Fenster rollt nicht selbst, sondern gibt
+        dem Panel genau seine Höhe. Nur so greift der Rollbereich im Panel
+        (SCV_PanelInhalt) unter der fest stehenden Werkzeugleiste. Rollte das
+        Fenster, bekäme das Panel unbegrenzte Höhe, und die Leiste rollte mit
+        weg.
     -->
     <!--
         Margin nur im maximierten Zustand: WindowChrome legt das Fenster dann um die
@@ -229,7 +230,7 @@
                 x:Name="SCV_FensterInhalt"
                 Grid.Row="1"
                 HorizontalScrollBarVisibility="Disabled"
-                VerticalScrollBarVisibility="Visible">
+                VerticalScrollBarVisibility="Disabled">
                 <!--
                     Mittig: Das Panel ist eine Spalte von der Breite seiner Werkzeugleiste.
                     Zieht man das Fenster breiter oder maximiert es, bleibt die Spalte in

@@ -47,14 +47,84 @@ namespace TestImage
         public partial string HaltungsLeerHinweis { get; set; } = string.Empty;
 
         /// <summary>
-        /// Die Figur, mit der „Ähnliche Form" sucht: die mit den meisten gesehenen Körperpunkten
+        /// Die Hauptfigur für „Ähnliche Form": die mit den meisten gesehenen Körperpunkten
         /// (Schultern abwärts), bei Gleichstand die grössere. Unter drei Punkten lässt sich
         /// keine Haltung vergleichen — dann null.
         /// </summary>
         internal static Haltung? WaehleFormFigur(IReadOnlyList<Haltung> personen)
         {
             var figur = personen.OrderByDescending(h => h.SichtbareKoerperpunkte).FirstOrDefault();
-            return figur is not null && figur.SichtbareKoerperpunkte >= 3 ? figur : null;
+            return figur is not null && figur.SichtbareKoerperpunkte >= MindestPunkteForm ? figur : null;
+        }
+
+        /// <summary>So viele Körperpunkte von den Schultern abwärts braucht eine Figur für den Haltungsvergleich.</summary>
+        private const int MindestPunkteForm = 3;
+
+        /// <summary>
+        /// Alle Figuren eines Bildes, die „Ähnliche Form" vergleichen kann: jede Person mit
+        /// genug Körperpunkten. Ein Skelett im Tier zählt nur, wenn es keine Person gibt.
+        /// </summary>
+        private static IReadOnlyList<Haltung> VergleichbareFiguren(IReadOnlyList<Haltung> personen)
+        {
+            var figuren = personen.Where(p => p.Tier is null && p.SichtbareKoerperpunkte >= MindestPunkteForm).ToList();
+            if (figuren.Count == 0 && WaehleFormFigur(personen) is { } einzige)
+                figuren.Add(einzige);
+            return figuren;
+        }
+
+        /// <summary>
+        /// Personen, die der Nutzer im angezeigten Bild abgewählt hat (Stelle in der
+        /// Befundliste). Gilt nur für dieses Bild; ein anderes beginnt wieder mit allen.
+        /// </summary>
+        private (string Pfad, HashSet<int> Stellen)? _formAbgewaehlt;
+
+        /// <summary>
+        /// Die Figuren, mit denen „Ähnliche Form" zu diesem Bild sucht: alle vergleichbaren
+        /// ohne die abgewählten.
+        /// </summary>
+        private IReadOnlyList<Haltung> FormFiguren(string? pfad, IReadOnlyList<Haltung> personen)
+        {
+            var figuren = VergleichbareFiguren(personen);
+            if (_formAbgewaehlt is not { } ab || !string.Equals(ab.Pfad, pfad, StringComparison.OrdinalIgnoreCase))
+                return figuren;
+
+            var gewaehlt = figuren
+                .Where(f => !Enumerable.Range(0, personen.Count).Any(i => ReferenceEquals(personen[i], f) && ab.Stellen.Contains(i)))
+                .ToList();
+            return gewaehlt.Count > 0 ? gewaehlt : figuren;
+        }
+
+        /// <summary>Eine Person wurde in ihrer Karte an- oder abgewählt; wirkt ab der nächsten Suche.</summary>
+        private void FormFigurUmgeschaltet()
+        {
+            if (SelectedBildchen?.BName is not { Length: > 0 } pfad || _haltungsGrundbild is null)
+                return;
+
+            var befunde = HaltungsBefunde;
+            _formAbgewaehlt = (pfad, Enumerable.Range(0, befunde.Count)
+                .Where(i => befunde[i].IstWaehlbar && !befunde[i].IstVergleichsfigur)
+                .ToHashSet());
+            SetzeFormAuswahl(befunde);
+            HaltungsBild = ZeichneHaltungen(_haltungsGrundbild, _haltungsPersonen, _haltungsHervorgehoben, FormFiguren(pfad, _haltungsPersonen));
+        }
+
+        /// <summary>Sperrt das letzte Häkchen — ohne Figur gäbe es nichts zu suchen — und setzt die Hinweise der Kartenköpfe.</summary>
+        private static void SetzeFormAuswahl(IReadOnlyList<HaltungsBefund> befunde)
+        {
+            int gewaehlt = befunde.Count(b => b.IstVergleichsfigur);
+            foreach (var b in befunde)
+            {
+                b.IstUmschaltbar = b.IstWaehlbar && !(b.IstVergleichsfigur && gewaehlt == 1);
+                b.Gesamt.Hinweis = $"{b.PunkteGesehen} von 17 Körperpunkten sicher gesehen. "
+                    + (!b.IstVergleichsfigur
+                        ? b.IstWaehlbar
+                            ? "Diese Person ist abgewählt, „Ähnliche Form“ sucht ohne sie."
+                            : "Für „Ähnliche Form“ zählt diese Figur nicht."
+                        : gewaehlt > 1
+                            ? "„Ähnliche Form“ sucht Bilder, auf denen alle gewählten Personen ein Gegenstück haben."
+                            : "Mit dieser Figur sucht „Ähnliche Form“.")
+                    + " Klicken klappt die Einzelheiten auf oder zu.";
+            }
         }
 
         /// <summary>
@@ -132,7 +202,7 @@ namespace TestImage
                 return;
 
             _haltungsHervorgehoben = teil;
-            HaltungsBild = ZeichneHaltungen(_haltungsGrundbild, _haltungsPersonen, teil);
+            HaltungsBild = ZeichneHaltungen(_haltungsGrundbild, _haltungsPersonen, teil, FormFiguren(SelectedBildchen?.BName, _haltungsPersonen));
         }
 
         /// <summary>Bricht die Berechnung zum vorigen Bild ab, wenn schon weitergeblättert ist.</summary>
@@ -168,13 +238,33 @@ namespace TestImage
             CommandExecuteHaltungMitRtmPoseLCommand.NotifyCanExecuteChanged();
 
             string? pfad = SelectedBildchen?.BName;
+
+            // Rechnet der Vorlauf gerade genau dieses Bild, läuft er weiter und wird unten
+            // abgewartet — ein Neubeginn verschenkte, was schon gerechnet ist.
+            if (_haltungsVorlauf is { } alt
+                && (!HaltungZeigenAktiv || !string.Equals(alt.Pfad, pfad, StringComparison.OrdinalIgnoreCase)))
+            {
+                alt.Abbruch.Cancel();
+                _haltungsVorlauf = null;
+            }
+
             if (!HaltungZeigenAktiv || string.IsNullOrEmpty(pfad))
                 return;
 
+            var vorlauf = _haltungsVorlauf?.Lauf;
             var cts = new CancellationTokenSource();
             _haltungsAbbruch = cts;
             var token = cts.Token;
             HaltungsText = "Bestimme Haltung…";
+
+            // Das Bild schon ohne Skelett zeigen, während noch gerechnet wird: So ist zu
+            // sehen, dass der Klick angekommen ist, und die Pfeile darunter rutschen nicht
+            // für die ganze Rechenzeit nach oben.
+            var vorabBild = new Progress<BitmapSource>(b =>
+            {
+                if (!token.IsCancellationRequested && _haltungsGrundbild is null)
+                    HaltungsBild = b;
+            });
 
             var dienst = HaltungsDienst;
             try
@@ -184,12 +274,11 @@ namespace TestImage
                 // wartete dann, bis der Pool einen weiteren Faden nachschiebt.
                 var ergebnis = await Task.Factory.StartNew(() =>
                 {
+                    // Ein laufendes Indexieren hält an, bis dieses Bild fertig ist.
+                    using var vorfahrt = KlickVorfahrt.Nimm();
+
                     if (!dienst.Verfuegbar)
                         return (Verfuegbar: false, Bild: (BitmapSource?)null, Personen: (IReadOnlyList<Haltung>?)null);
-
-                    // Ohne Speichern — geschrieben wird erst, wenn das Bild schon zu sehen ist (finally).
-                    var haltungen = dienst.HoleHaltungen(new[] { pfad }, null, token, speichern: false);
-                    token.ThrowIfCancellationRequested();
 
                     // Dieselbe Ladegrösse wie für die Körperpunkte — dann liegen sie ohne
                     // Umrechnung richtig.
@@ -197,6 +286,19 @@ namespace TestImage
                     var bild = BitmapSource.Create(rgb.Width, rgb.Height, 96, 96,
                         PixelFormats.Rgb24, null, rgb.Pixels, rgb.Width * 3);
                     bild.Freeze();
+                    token.ThrowIfCancellationRequested();
+                    ((IProgress<BitmapSource>)vorabBild).Report(bild);
+
+                    if (vorlauf is not null)
+                    {
+                        // Scheitert der Vorlauf, rechnet HoleHaltungen das Bild eben selbst.
+                        try { vorlauf.Wait(token); }
+                        catch (AggregateException) { }
+                    }
+
+                    // Ohne Speichern — geschrieben wird erst, wenn das Skelett schon zu sehen ist (finally).
+                    var haltungen = dienst.HoleHaltungen(new[] { pfad }, null, token, speichern: false);
+                    token.ThrowIfCancellationRequested();
 
                     return (Verfuegbar: true, Bild: (BitmapSource?)bild,
                             Personen: haltungen.TryGetValue(pfad, out var p) ? p : null);
@@ -214,6 +316,7 @@ namespace TestImage
                 ZeigeHaltungsErgebnis(ergebnis.Bild!, ergebnis.Personen ?? Array.Empty<Haltung>());
                 _rtmPoseLVerfuegbar = dienst.GrossesModellVerfuegbar;
                 CommandExecuteHaltungMitRtmPoseLCommand.NotifyCanExecuteChanged();
+                _ = BestimmeHaltungenVorausAsync(dienst, token);
             }
             catch (OperationCanceledException)
             {
@@ -232,14 +335,69 @@ namespace TestImage
             }
         }
 
+        /// <summary>So viele Nachbarbilder rechnet „Haltung zeigen" voraus, in Blätterrichtung zuerst.</summary>
+        private const int HaltungenVoraus = 2;
+
+        /// <summary>Das Bild, das der Vorlauf gerade rechnet; null, wenn keiner läuft. Nur im UI-Faden.</summary>
+        private (string Pfad, CancellationTokenSource Abbruch, Task Lauf)? _haltungsVorlauf;
+
+        /// <summary>
+        /// Bestimmt die Haltungen der nächsten Bilder, während das aktuelle angesehen wird —
+        /// neben einem laufenden Indexieren kostet jedes sonst nach dem Klick Sekunden. Ohne
+        /// <see cref="KlickVorfahrt"/>, damit das Indexieren dabei nicht ganz steht (langsamer
+        /// wird es, die Kerne reichen nicht für beides); was hier fertig wird, rechnet es
+        /// nicht noch einmal. Aufruf aus dem UI-Faden.
+        /// </summary>
+        /// <param name="token">Der Auftrag des angezeigten Bildes: Nach dem Weiterblättern beginnt nichts Neues.</param>
+        private async Task BestimmeHaltungenVorausAsync(HaltungsService dienst, CancellationToken token)
+        {
+            foreach (string nachbar in NachbarPfadeSammeln().Take(HaltungenVoraus))
+            {
+                if (token.IsCancellationRequested)
+                    return;
+
+                var abbruch = new CancellationTokenSource();
+                var lauf = Task.Factory.StartNew(
+                    () => { dienst.HoleHaltungen(new[] { nachbar }, null, abbruch.Token, speichern: false); },
+                    abbruch.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                _haltungsVorlauf = (nachbar, abbruch, lauf);
+
+                try
+                {
+                    await lauf;
+                }
+                catch
+                {
+                    // Abgebrochen oder nicht lesbar: Beim Hinblättern wird das Bild normal
+                    // bestimmt, und dort steht dann auch die Meldung.
+                }
+
+                if (_haltungsVorlauf?.Lauf == lauf)
+                    _haltungsVorlauf = null;
+
+                _ = Task.Run(dienst.SpeichereOffene);
+            }
+        }
+
         /// <summary>Skelett, Befunde und Statuszeile für das angezeigte Bild setzen.</summary>
         private void ZeigeHaltungsErgebnis(BitmapSource bild, IReadOnlyList<Haltung> personen)
         {
             _haltungsGrundbild = bild;
             _haltungsPersonen = personen;
             _haltungsHervorgehoben = null;
-            HaltungsBild = ZeichneHaltungen(bild, personen, null);
-            HaltungsBefunde = BeschreibeHaltungen(personen);
+
+            // Beim Neumessen kann sich die Zahl der Figuren ändern, dann passen die Stellen nicht mehr.
+            string? pfad = SelectedBildchen?.BName;
+            if (_formAbgewaehlt is { } ab && ab.Stellen.Any(i => i >= personen.Count))
+                _formAbgewaehlt = null;
+
+            var figuren = FormFiguren(pfad, personen);
+            HaltungsBild = ZeichneHaltungen(bild, personen, null, figuren);
+            var befunde = BeschreibeHaltungen(personen, figuren);
+            SetzeFormAuswahl(befunde);
+            foreach (var befund in befunde)
+                befund.Umgeschaltet = FormFigurUmgeschaltet;
+            HaltungsBefunde = befunde;
             HaltungsText = HaltungsÜberschrift(personen);
             HaltungsLeerHinweis = personen.Count == 0
                 ? "Im Bild ist kein Körper zu erkennen, etwa bei einer Nahaufnahme des Gesichts. „Ähnliche Form“ ordnet dieses Bild darum nur nach Form, ohne Farbe – so findet er auch Tiere und Gegenstände."
@@ -287,7 +445,11 @@ namespace TestImage
             {
                 // Eigener Faden wie in AktualisiereHaltungsBildAsync.
                 var personen = await Task.Factory.StartNew(
-                    () => dienst.MissMitRtmPoseL(pfad, token),
+                    () =>
+                    {
+                        using var vorfahrt = KlickVorfahrt.Nimm();
+                        return dienst.MissMitRtmPoseL(pfad, token);
+                    },
                     token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 token.ThrowIfCancellationRequested();
 
@@ -352,16 +514,45 @@ namespace TestImage
         }
 
         /// <summary>
+        /// Ob die Linie zwischen zwei Körperpunkten gezeichnet wird, und ob gestrichelt:
+        /// durchgezogen, wenn beide Enden gesehen sind; gestrichelt ein Oberschenkel, der aus
+        /// dem Bild läuft — das Knie am Ende ist dann nicht das echte, nur die Richtung zählt.
+        /// </summary>
+        private static (bool Zeichnen, bool Gestrichelt) LinienArt(Haltung person, int von, int nach)
+        {
+            bool Gesehen(int k) => person.Koerperpunkt(k).Sicherheit >= HaltungsService.PunktSichtbar;
+
+            if (!Gesehen(von))
+                return (false, false);
+            if (person.OberschenkelLaeuftHinaus(nach))
+                return (true, true);
+            return (Gesehen(nach), false);
+        }
+
+        /// <summary>Stift für eine Linie des Skeletts; gestrichelt siehe <see cref="LinienArt"/>.</summary>
+        private static Pen LinienStift(int von, int nach, double dicke, bool gestrichelt)
+        {
+            var stift = new Pen(StiftFuer(von, nach), dicke) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+            if (gestrichelt)
+            {
+                stift.DashCap = PenLineCap.Round;
+                stift.DashStyle = new DashStyle(new double[] { 1.2, 2.4 }, 0);
+            }
+
+            return stift;
+        }
+
+        /// <summary>
         /// Legt Linien und Punkte über das Bild. Nur gesehene Punkte
-        /// (<see cref="HaltungsService.PunktSichtbar"/>) werden gezeichnet; eine Linie nur,
-        /// wenn beide Enden gesehen sind — was fehlt, fehlt also auch im Bild.
+        /// (<see cref="HaltungsService.PunktSichtbar"/>) werden gezeichnet; welche Linien,
+        /// entscheidet <see cref="LinienArt"/>.
         ///
         /// Mit <paramref name="hervor"/> (Eintrag unter dem Mauszeiger) tritt alles andere
         /// zurück; dessen Linien und Punkte kommen kräftig mit weissem Saum darüber. Nicht
         /// gesehene Punkte des Eintrags erscheinen gestrichelt an der Stelle, an die das
         /// Modell sie geraten hatte.
         /// </summary>
-        private static ImageSource ZeichneHaltungen(BitmapSource bild, IReadOnlyList<Haltung> personen, HaltungsTeil? hervor)
+        private static ImageSource ZeichneHaltungen(BitmapSource bild, IReadOnlyList<Haltung> personen, HaltungsTeil? hervor, IReadOnlyList<Haltung> formFiguren)
         {
             double w = bild.PixelWidth, h = bild.PixelHeight;
             double bezug = Math.Max(w, h);
@@ -383,13 +574,11 @@ namespace TestImage
                 {
                     foreach (var (von, nach) in HaltungsLinien)
                     {
-                        var a = person.Koerperpunkt(von);
-                        var b = person.Koerperpunkt(nach);
-                        if (a.Sicherheit < HaltungsService.PunktSichtbar || b.Sicherheit < HaltungsService.PunktSichtbar)
+                        var (zeichnen, gestrichelt) = LinienArt(person, von, nach);
+                        if (!zeichnen)
                             continue;
 
-                        var stift = new Pen(StiftFuer(von, nach), dicke) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-                        dc.DrawLine(stift, Lage(a), Lage(b));
+                        dc.DrawLine(LinienStift(von, nach, dicke, gestrichelt), Lage(person.Koerperpunkt(von)), Lage(person.Koerperpunkt(nach)));
                     }
 
                     var rand = new Pen(Brushes.Black, dicke / 3);
@@ -412,9 +601,8 @@ namespace TestImage
                 // Kopf setzen — in eigenem Durchgang, damit keine Linie sie überdeckt.
                 if (personen.Count > 1)
                 {
-                    var vergleichsfigur = WaehleFormFigur(personen);
                     for (int i = 0; i < personen.Count; i++)
-                        ZeichnePersonenNummer(dc, personen[i], i + 1, ReferenceEquals(personen[i], vergleichsfigur), bezug, w, h);
+                        ZeichnePersonenNummer(dc, personen[i], i + 1, formFiguren.Contains(personen[i]), bezug, w, h);
                 }
             }
 
@@ -436,7 +624,7 @@ namespace TestImage
 
         /// <summary>
         /// Linien zwischen zwei Punkten aus <paramref name="punkte"/> und die Punkte selbst,
-        /// kräftig mit weissem Saum. Linien nur, wo beide Enden gesehen sind; ein nicht
+        /// kräftig mit weissem Saum. Linien nach <see cref="LinienArt"/>; ein nicht
         /// gesehener Punkt wird als gestrichelter Ring an seiner geratenen Lage gezeigt.
         /// </summary>
         private static void ZeichneHervorhebung(DrawingContext dc, Haltung person, int[] punkte, double bezug, double dicke)
@@ -449,12 +637,12 @@ namespace TestImage
             saum.Freeze();
             foreach (var (von, nach) in HaltungsLinien)
             {
-                if (!menge.Contains(von) || !menge.Contains(nach) || !Gesehen(von) || !Gesehen(nach))
+                var (zeichnen, gestrichelt) = LinienArt(person, von, nach);
+                if (!menge.Contains(von) || !menge.Contains(nach) || !zeichnen)
                     continue;
 
                 dc.DrawLine(saum, Lage(von), Lage(nach));
-                var stift = new Pen(StiftFuer(von, nach), dicke * 2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-                dc.DrawLine(stift, Lage(von), Lage(nach));
+                dc.DrawLine(LinienStift(von, nach, dicke * 2, gestrichelt), Lage(von), Lage(nach));
             }
 
             // Gesehene Punkte: weisser Punkt, dazu ein grosser weisser Ring mit
@@ -538,20 +726,28 @@ namespace TestImage
         }
 
         /// <summary>Erkannt / nicht erkannt / am Rand verworfen, je Person.</summary>
-        private static IReadOnlyList<HaltungsBefund> BeschreibeHaltungen(IReadOnlyList<Haltung> personen)
+        /// <param name="formFiguren">Die Figuren, mit denen „Ähnliche Form" sucht (<see cref="FormFiguren"/>).</param>
+        private static IReadOnlyList<HaltungsBefund> BeschreibeHaltungen(IReadOnlyList<Haltung> personen, IReadOnlyList<Haltung> formFiguren)
         {
             var befunde = new List<HaltungsBefund>();
-            var vergleichsfigur = WaehleFormFigur(personen);
+            var vergleichbar = VergleichbareFiguren(personen);
+            var hauptfigur = WaehleFormFigur(formFiguren);
             for (int i = 0; i < personen.Count; i++)
             {
                 var person = personen[i];
                 bool Gesehen(int k) => person.Koerperpunkt(k).Sicherheit >= HaltungsService.PunktSichtbar;
 
-                // Sicherheit wie RTMPose sie liefert; gesprungene und am Rand verworfene Punkte stehen auf 0.
-                string Sicherheit(int k) => person.Gesprungen.Any(g => g.Punkt == k)
+                // Sicherheit wie RTMPose sie liefert; gesprungene und verworfene Punkte stehen auf 0.
+                string Sicherheit(int k) => Grund(k)
+                    + (person.LautPluginAusserhalb(k) ? " (Plugin: ausserhalb des Bildes)" : string.Empty)
+                    + (person.OberschenkelLaeuftHinaus(k) && !Gesehen(k) && Gesehen(k - 2) ? ", gestrichelt: geratene Richtung des Oberschenkels" : string.Empty);
+
+                string Grund(int k) => person.Gesprungen.Any(g => g.Punkt == k)
                     ? "bei der Spiegelprobe gesprungen"
                     : person.AmRandVerworfen.Contains(k)
                     ? "am Rand verworfen"
+                    : person.AusserhalbVerworfen.Contains(k)
+                    ? "verworfen"
                     : person.AmRandAbgeschnitten(k)
                         ? person.Koerperpunkt(k).Sicherheit.ToString("P0") + ", am Rand abgeschnitten"
                         : person.Koerperpunkt(k).Sicherheit.ToString("P0");
@@ -592,7 +788,12 @@ namespace TestImage
                     Name = PunktName(k),
                     Hinweis = "Lag gestaucht am Bildrand und zählt als nicht gesehen. Gestrichelt im Bild: wohin das Modell den Punkt gesetzt hatte.",
                     Punkte = new[] { k },
-                }).Concat(person.Gesprungen.OrderBy(g => g.Punkt).Select(g => new HaltungsTeil
+                }).Concat(person.AusserhalbVerworfen.OrderBy(k => k).Select(k => new HaltungsTeil
+                {
+                    Name = PunktName(k),
+                    Hinweis = "Liegt laut Haltungs-Plugin ausserhalb des Bildes und zählt als nicht gesehen. Gestrichelt im Bild: wohin RTMPose den Punkt gesetzt hatte.",
+                    Punkte = new[] { k },
+                })).Concat(person.Gesprungen.OrderBy(g => g.Punkt).Select(g => new HaltungsTeil
                 {
                     Name = PunktName(g.Punkt),
                     Hinweis = $"Sprang bei der Spiegelprobe um {g.Sprung:0.00} Rumpflängen: Im gespiegelten Bild setzt das Modell den Punkt woanders hin, er ist vermutlich geraten. Zählt als nicht gesehen. Gestrichelt im Bild: wohin das Modell ihn gesetzt hatte.",
@@ -620,7 +821,6 @@ namespace TestImage
                 foreach (var teil in merkmale.Concat(erkannt).Concat(fehlt).Concat(verworfen))
                     teil.Person = i;
 
-                bool istVergleich = ReferenceEquals(person, vergleichsfigur);
                 befunde.Add(new HaltungsBefund
                 {
                     Titel = person.Tier is { } tier
@@ -629,25 +829,29 @@ namespace TestImage
                     Nummer = personen.Count > 1 ? i + 1 : 0,
                     PunkteGesehen = Enumerable.Range(0, 17).Count(Gesehen),
                     Herkunft = (person.VonRtmPoseL ? "RTMPose-l" : "RTMPose-m")
+                        + (person.BeineVomPluginGeprueft ? " + Plugin" : string.Empty)
                         + (person.FrischGemessen ? " · neu gemessen" : " · aus dem Index"),
                     HerkunftHinweis = (person.VonRtmPoseL
-                            ? "Gesetzt vom grösseren Modell RTMPose-l: Das schnelle Modell RTMPose-m war bei dieser Figur unsicher oder hat Punkte geraten."
-                            : "Gesetzt vom schnellen Modell RTMPose-m; es war bei dieser Figur sicher genug.")
+                            ? HaltungsPluginDienst.IstVerfuegbar
+                                ? "Gesetzt vom grösseren Modell RTMPose-l."
+                                : "Gesetzt vom grösseren Modell RTMPose-l: Das schnelle Modell RTMPose-m war bei dieser Figur unsicher oder hat Punkte geraten."
+                            : HaltungsPluginDienst.IstVerfuegbar
+                                ? "Gesetzt vom schnellen Modell RTMPose-m."
+                                : "Gesetzt vom schnellen Modell RTMPose-m; es war bei dieser Figur sicher genug.")
+                        + (person.BeineVomPluginGeprueft
+                            ? $" Ob Knie und Knöchel im Bild liegen, prüft das Haltungs-Plugin ({HaltungsPluginDienst.Fassung})."
+                            : string.Empty)
                         + (person.FrischGemessen
                             ? " Die Punkte wurden eben für dieses Bild berechnet."
                             : " Die Punkte stammen aus der Haltungsdatei des Ordners (.bildhaltung.json), berechnet beim Indexieren oder bei einem früheren Aufruf."),
-                    IstVergleichsfigur = istVergleich,
-                    // Aufgeklappt nur die Figur, mit der „Ähnliche Form“ sucht; gibt es keine, die erste.
-                    Ausgeklappt = istVergleich || (vergleichsfigur is null && i == 0),
+                    IstVergleichsfigur = formFiguren.Contains(person),
+                    IstWaehlbar = vergleichbar.Count > 1 && vergleichbar.Contains(person),
+                    // Aufgeklappt nur die Hauptfigur; gibt es keine, die erste.
+                    Ausgeklappt = ReferenceEquals(person, hauptfigur) || (hauptfigur is null && i == 0),
                     Gesamt = new HaltungsTeil
                     {
                         Person = i,
                         Punkte = Enumerable.Range(0, 17).ToArray(),
-                        Hinweis = $"{Enumerable.Range(0, 17).Count(Gesehen)} von 17 Körperpunkten sicher gesehen. "
-                            + (istVergleich
-                                ? "Mit dieser Figur sucht „Ähnliche Form“: Sie zeigt die meisten Körperpunkte von den Schultern abwärts. In den Kandidatenbildern zählt jeweils die ähnlichste Figur."
-                                : "Diese Figur vergleicht „Ähnliche Form“ nicht – er sucht mit der Figur, die die meisten Körperpunkte zeigt.")
-                            + " Klicken klappt die Einzelheiten auf oder zu.",
                     },
                     Merkmale = merkmale,
                     Erkannt = erkannt,
@@ -823,7 +1027,7 @@ namespace TestImage
                     merkmale.Add(new HaltungsTeil
                     {
                         Name = Haltung.StreckenNamen[nr] + " abgeschnitten",
-                        Hinweis = $"Läuft aus dem Bild, das Knie sitzt am Rand. Bei „Ähnliche Form“ zählt nur die Richtung, die Länge nicht — zu {sichtbar:P0}, je nachdem, wie viel davon zu sehen ist.",
+                        Hinweis = $"Läuft aus dem Bild, das Knie ist nicht zu sehen; im Bild gestrichelt. Bei „Ähnliche Form“ zählt nur die Richtung, die Länge nicht — zu {sichtbar:P0}, je nachdem, wie viel davon zu sehen ist.",
                         Punkte = Haltung.StreckenPunkte(nr),
                     });
                     continue;
@@ -862,7 +1066,7 @@ namespace TestImage
     /// Anzeige-Befund einer Person für die Haltungs-Ansicht. Einfache Klasse mit
     /// Settern, damit der XAML-Designer Beispieldaten daraus bauen kann.
     /// </summary>
-    public sealed class HaltungsBefund
+    public sealed partial class HaltungsBefund : ObservableObject
     {
         /// <summary>„Person 2" bei mehreren Personen, sonst „Erkannte Person".</summary>
         public string Titel { get; set; } = string.Empty;
@@ -870,8 +1074,25 @@ namespace TestImage
         /// <summary>Nummer wie auf der Marke im Haltungsbild; 0 bei nur einer Person (dann keine Marke).</summary>
         public int Nummer { get; set; }
 
-        /// <summary>Mit dieser Figur sucht „Ähnliche Form" (<see cref="AufgabeViewModel.WaehleFormFigur"/>).</summary>
-        public bool IstVergleichsfigur { get; set; }
+        /// <summary>„Ähnliche Form" sucht mit dieser Figur; bei mehreren Personen das Häkchen in der Karte.</summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(ZeigtAbzeichen))]
+        public partial bool IstVergleichsfigur { get; set; }
+
+        /// <summary>True bei mehreren vergleichbaren Personen: Dann steht statt des Abzeichens ein Häkchen da.</summary>
+        public bool IstWaehlbar { get; set; }
+
+        /// <summary>False beim letzten gesetzten Häkchen.</summary>
+        [ObservableProperty]
+        public partial bool IstUmschaltbar { get; set; }
+
+        /// <summary>Das Abzeichen „Vergleichsfigur", wenn es nichts auszuwählen gibt.</summary>
+        public bool ZeigtAbzeichen => IstVergleichsfigur && !IstWaehlbar;
+
+        /// <summary>Wird nach einem Klick auf das Häkchen gerufen.</summary>
+        internal Action? Umgeschaltet { get; set; }
+
+        partial void OnIstVergleichsfigurChanged(bool value) => Umgeschaltet?.Invoke();
 
         /// <summary>Anfangszustand der Karte; danach klappt der Kopf sie selbst auf und zu.</summary>
         public bool Ausgeklappt { get; set; } = true;
@@ -895,7 +1116,7 @@ namespace TestImage
 
         public List<HaltungsTeil> Fehlt { get; set; } = new();
 
-        /// <summary>Punkte, die am Bildrand gestaucht lagen (Figur abgeschnitten) und darum verworfen sind.</summary>
+        /// <summary>Verworfene Punkte: am Bildrand gestaucht, laut Plugin ausserhalb des Bildes oder bei der Spiegelprobe gesprungen.</summary>
         public List<HaltungsTeil> Verworfen { get; set; } = new();
     }
 }

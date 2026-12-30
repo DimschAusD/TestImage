@@ -28,6 +28,24 @@ namespace TestImage.Bildersuche
         /// </summary>
         public float VerwendeteSchwelle { get; set; }
 
+        /// <summary>
+        /// Kennung des Musters hinter <see cref="MaskenName"/>. Der Name allein genügt
+        /// nicht: Nach dem Dazulernen heisst das Muster noch gleich, ist aber ein anderes.
+        /// </summary>
+        public string MaskenKennung { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Kennung des Musterstands, gegen den dieses Bild geprüft wurde. Leer, wenn die
+        /// Prüfung noch aussteht oder der Befund älter ist als diese Angabe.
+        /// </summary>
+        public string Stand { get; set; } = string.Empty;
+
+        /// <summary>Dateigrösse bei der Prüfung; mit <see cref="Geaendert"/> der Nachweis, dass es noch dasselbe Bild ist.</summary>
+        public long Groesse { get; set; }
+
+        /// <summary>Änderungszeit der Datei (UTC-Ticks) bei der Prüfung.</summary>
+        public long Geaendert { get; set; }
+
         /// <summary>Gefundene Metadaten-Markierungen (Autor, Copyright, XMP, C2PA …).</summary>
         public List<string> MetadatenHinweise { get; set; } = new();
 
@@ -50,6 +68,20 @@ namespace TestImage.Bildersuche
 
             return teile.Count == 0 ? "Keine Markierung gefunden" : string.Join("\n", teile);
         }
+    }
+
+    /// <summary>Ergebnis eines Prüflaufs über einen Ordner, auch eines abgebrochenen.</summary>
+    internal sealed class WasserzeichenPruefung
+    {
+        /// <summary>Alle bekannten Befunde des Ordners, übernommene wie frische.</summary>
+        public Dictionary<string, WasserzeichenBefund> Befunde { get; init; } =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>In diesem Lauf tatsächlich geprüfte Bilder.</summary>
+        public int Geprueft { get; init; }
+
+        /// <summary>Nach einem Abbruch noch ausstehende Bilder; 0, wenn der Lauf durchkam.</summary>
+        public int Offen { get; init; }
     }
 
     /// <summary>
@@ -84,11 +116,9 @@ namespace TestImage.Bildersuche
 
         private static List<WasserzeichenMaske>? _masken;
 
-        internal static string MaskenPfad =>
-            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, MaskenDateiName);
+        internal static string MaskenPfad => Datenordner.Datei(MaskenDateiName);
 
-        private static string MaskenPfadAlt =>
-            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, MaskenDateiNameAlt);
+        private static string MaskenPfadAlt => Datenordner.Datei(MaskenDateiNameAlt);
 
         /// <summary>Alle gelernten Muster. Ohne mindestens eines greift nur die Metadatenprüfung.</summary>
         internal static IReadOnlyList<WasserzeichenMaske> Masken => HoleMasken();
@@ -825,23 +855,28 @@ namespace TestImage.Bildersuche
 
         #region Ordner prüfen
 
+        /// <summary>Höchstens so lange läuft eine Prüfung, ohne den Zwischenstand zu sichern.</summary>
+        private static readonly TimeSpan SicherungsAbstand = TimeSpan.FromSeconds(30);
+
         /// <summary>
-        /// Prüft alle Bilder eines Ordners und schreibt die Befunde in die Seitendatei.
-        /// Wird beim Indexieren mitgerufen.
+        /// Bringt die Befunde eines Ordners auf den Stand der bekannten Muster und schreibt
+        /// sie in die Seitendatei. Wird beim Indexieren mitgerufen.
+        ///
+        /// Geprüft wird nur, was noch fehlt: neue und geänderte Bilder gegen alle Muster,
+        /// bekannte Bilder nur gegen die Muster, die seit ihrer Prüfung dazugekommen sind.
+        /// Welche das sind, steht bei jedem Befund (<see cref="WasserzeichenBefund.Stand"/>),
+        /// nicht einmal je Ordner — sonst wäre nach einem Abbruch nicht zu erkennen, welche
+        /// Bilder schon fertig sind, und jeder Lauf finge von vorn an.
         /// </summary>
-        internal static async Task<Dictionary<string, WasserzeichenBefund>> PruefeOrdnerAsync(
+        /// <param name="masse">Zählt die Grösse der geladenen Bilder mit, für den Verlauf.</param>
+        internal static async Task<WasserzeichenPruefung> PruefeOrdnerAsync(
             string ordner,
             IProgress<(int Erledigt, int Gesamt)>? fortschritt,
-            CancellationToken token)
+            CancellationToken token,
+            BildmassSammler? masse = null)
         {
-            var ergebnis = new Dictionary<string, WasserzeichenBefund>(StringComparer.OrdinalIgnoreCase);
-
-            if (string.IsNullOrWhiteSpace(ordner) || !Directory.Exists(ordner))
-                return ergebnis;
-
-            var dateien = SammleBilder(ordner);
-            if (dateien.Count == 0)
-                return ergebnis;
+            if (string.IsNullOrWhiteSpace(ordner))
+                return new WasserzeichenPruefung();
 
             // Alle verwendbaren Muster gehen in den Lauf — auch die schwachen. Sind es
             // keine, bleibt die Liste leer und PruefeDatei lädt gar kein Bild erst; sonst
@@ -849,41 +884,160 @@ namespace TestImage.Bildersuche
             // ohnehin verworfen würde.
             var masken = HoleMasken().Where(m => m.IstVerwendbar).ToList();
 
+            // Ohne Token: Auch ein Abbruch gleich zu Beginn soll das bisher Bekannte
+            // zurückgeben statt einer Ausnahme.
+            return await Task.Run(() => PruefeOrdner(ordner, masken, fortschritt, token, masse), CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+
+        /// <summary>Ein Bild, das in diesem Lauf an die Reihe kommt.</summary>
+        /// <param name="Masken">Die Muster, gegen die es noch geprüft werden muss.</param>
+        /// <param name="Bisher">Noch gültiger Befund gegen die übrigen Muster, sonst <c>null</c>.</param>
+        private sealed record PruefAuftrag(
+            FileInfo Datei,
+            List<(string Kennung, WasserzeichenMaske Maske)> Masken,
+            WasserzeichenBefund? Bisher);
+
+        private static WasserzeichenPruefung PruefeOrdner(
+            string ordner,
+            List<WasserzeichenMaske> masken,
+            IProgress<(int Erledigt, int Gesamt)>? fortschritt,
+            CancellationToken token,
+            BildmassSammler? masse)
+        {
+            var dateien = SammleBildDateien(ordner);
+            if (dateien.Count == 0)
+                return new WasserzeichenPruefung();
+
+            var mitKennung = masken.Select(m => (Kennung: m.BerechneKennung(), Maske: m)).ToList();
+            var aktuell = mitKennung.Select(m => m.Kennung).ToHashSet();
+            var stand = PruefStand.Aus(aktuell);
+
+            var alt = LiesDatei(ordner);
+            var staende = new Dictionary<string, PruefStand>();
+            foreach (var s in alt?.Staende ?? new())
+                staende[s.Kennung] = s;
+            staende[stand.Kennung] = stand;
+
+            // Nach Dateiname, nicht nach Pfad: Die Seitendatei wandert mit, wenn der
+            // Bilderordner verschoben oder umbenannt wird, die Pfade darin stimmen dann
+            // nicht mehr. Grösse und Änderungszeit sichern ab, dass es dasselbe Bild ist.
+            var bekannt = new Dictionary<string, WasserzeichenBefund>(StringComparer.OrdinalIgnoreCase);
+            foreach (var b in alt?.Befunde ?? new())
+                bekannt[Path.GetFileName(b.Pfad)] = b;
+
+            var befunde = new System.Collections.Concurrent.ConcurrentDictionary<string, WasserzeichenBefund>(
+                StringComparer.OrdinalIgnoreCase);
+            var auftraege = new List<PruefAuftrag>();
+
+            foreach (var datei in dateien)
+            {
+                if (!bekannt.TryGetValue(datei.Name, out var b))
+                {
+                    auftraege.Add(new PruefAuftrag(datei, mitKennung, null));
+                    continue;
+                }
+
+                bool unveraendert = b.Groesse == datei.Length
+                                    && b.Geaendert == datei.LastWriteTimeUtc.Ticks;
+
+                if (!unveraendert
+                    || !staende.TryGetValue(b.Stand, out var alterStand)
+                    || alterStand.Verfahren != PruefVerfahren)
+                {
+                    // Befunde aus der Zeit vor der Buchführung (Geaendert 0) vorerst
+                    // behalten: Bricht der Lauf ab, bevor das Bild dran war, stünde es
+                    // sonst ohne Abzeichen da.
+                    if (unveraendert || b.Geaendert == 0)
+                    {
+                        b.Pfad = datei.FullName;
+                        befunde[b.Pfad] = b;
+                    }
+
+                    auftraege.Add(new PruefAuftrag(datei, mitKennung, null));
+                    continue;
+                }
+
+                b.Pfad = datei.FullName;
+                befunde[b.Pfad] = b;
+
+                // Das Muster, das am besten passte, gibt es nicht mehr (entfernt oder
+                // ergänzt). Das zweitbeste steht nirgends, also gegen alle neu prüfen.
+                if (b.MaskenKennung.Length > 0 && !aktuell.Contains(b.MaskenKennung))
+                {
+                    auftraege.Add(new PruefAuftrag(datei, mitKennung, null));
+                    continue;
+                }
+
+                var fehlende = mitKennung.Where(m => !alterStand.Muster.Contains(m.Kennung)).ToList();
+                if (fehlende.Count > 0)
+                    auftraege.Add(new PruefAuftrag(datei, fehlende, b));
+                else
+                    b.Stand = stand.Kennung;   // höchstens Muster weggefallen, die nicht die besten waren
+            }
+
+            int erledigt = 0;
+            var sicherungsUhr = System.Diagnostics.Stopwatch.StartNew();
+            var sicherungsSperre = new object();
+
             // Wie beim Indexieren mehrere Bilder gleichzeitig: Jedes Bild wird für sich
             // geladen und gerechnet, es gibt keine gemeinsamen Zwischenstände. Der Aufwand
             // liegt im Dekodieren und in der Korrelation, beides skaliert über die Kerne.
-            int grad = Math.Max(1, Environment.ProcessorCount);
-            var gesammelt = new System.Collections.Concurrent.ConcurrentDictionary<string, WasserzeichenBefund>(
-                StringComparer.OrdinalIgnoreCase);
+            // Einzeln der Reihe nach ausgegeben, siehe ImageIndex.IndexFolder.
+            Parallel.ForEach(
+                System.Collections.Concurrent.Partitioner.Create(
+                    auftraege, System.Collections.Concurrent.EnumerablePartitionerOptions.NoBuffering),
+                new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) },
+                auftrag =>
+                {
+                    // Abbruch ohne Ausnahme, damit die bereits geprüften Bilder
+                    // erhalten bleiben – wie beim Indexieren.
+                    if (token.IsCancellationRequested)
+                        return;
 
-            int erledigt = 0;
-
-            await Task.Run(() =>
-            {
-                Parallel.ForEach(
-                    dateien,
-                    new ParallelOptions { MaxDegreeOfParallelism = grad },
-                    datei =>
+                    WasserzeichenBefund befund;
+                    try
                     {
-                        // Abbruch ohne Ausnahme, damit die bereits geprüften Bilder
-                        // erhalten bleiben – wie beim Indexieren.
-                        if (token.IsCancellationRequested)
-                            return;
+                        befund = PruefeDatei(auftrag, stand.Kennung, token, masse);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Abgebrochen, bevor die Datei gelesen war: Das Bild bleibt offen.
+                        return;
+                    }
 
-                        var befund = PruefeDatei(datei, masken);
-                        gesammelt[befund.Pfad] = befund;
+                    befunde[befund.Pfad] = befund;
 
-                        fortschritt?.Report((Interlocked.Increment(ref erledigt), dateien.Count));
-                    });
-            }, token).ConfigureAwait(false);
+                    int stückzahl = Interlocked.Increment(ref erledigt);
+                    fortschritt?.Report((stückzahl, auftraege.Count));
 
-            token.ThrowIfCancellationRequested();
+                    // Zwischenstand sichern, falls die Anwendung mitten im Lauf endet. Wer
+                    // die Sperre nicht bekommt, rechnet weiter, statt auf die Platte zu warten.
+                    if (Monitor.TryEnter(sicherungsSperre))
+                    {
+                        try
+                        {
+                            if (sicherungsUhr.Elapsed >= SicherungsAbstand)
+                            {
+                                Speichere(ordner, befunde.Values, staende);
+                                sicherungsUhr.Restart();
+                            }
+                        }
+                        finally
+                        {
+                            Monitor.Exit(sicherungsSperre);
+                        }
+                    }
+                });
 
-            foreach (var paar in gesammelt)
-                ergebnis[paar.Key] = paar.Value;
+            Speichere(ordner, befunde.Values, staende);
 
-            Speichere(ordner, ergebnis);
-            return ergebnis;
+            return new WasserzeichenPruefung
+            {
+                Befunde = new Dictionary<string, WasserzeichenBefund>(befunde, StringComparer.OrdinalIgnoreCase),
+                Geprueft = erledigt,
+                Offen = auftraege.Count - erledigt
+            };
         }
 
         /// <summary>
@@ -891,41 +1045,76 @@ namespace TestImage.Bildersuche
         /// Muster mit der höchsten Übereinstimmung — die Zeichentypen schliessen sich
         /// gegenseitig aus, ein Bild trägt nur einen davon.
         /// </summary>
-        internal static WasserzeichenBefund PruefeDatei(string pfad, IReadOnlyList<WasserzeichenMaske> masken)
+        private static WasserzeichenBefund PruefeDatei(
+            PruefAuftrag auftrag, string standKennung, CancellationToken token, BildmassSammler? masse)
         {
-            var befund = new WasserzeichenBefund { Pfad = pfad };
+            string pfad = auftrag.Datei.FullName;
+            var bisher = auftrag.Bisher;
+
+            var befund = new WasserzeichenBefund
+            {
+                Pfad = pfad,
+                Groesse = auftrag.Datei.Length,
+                Geaendert = auftrag.Datei.LastWriteTimeUtc.Ticks,
+                Stand = standKennung
+            };
 
             float beste = 0f;
             float besteSchwelle = Schwelle;
             string besterName = string.Empty;
+            string besteKennung = string.Empty;
 
             // Verglichen wird das Verhältnis Wert zu eigener Schwelle, nicht der rohe
             // Wert. Sonst gewänne immer das Muster mit der niedrigsten Schwelle, auch
             // wenn ein anderes seine eigene Schwelle deutlicher überschreitet.
             float besterAbstand = float.NegativeInfinity;
 
+            // Beim Nachprüfen tritt der bisherige Sieger gegen die neuen Muster an.
+            if (bisher is not null && bisher.MaskenKennung.Length > 0)
+            {
+                beste = bisher.Aehnlichkeit;
+                besteSchwelle = bisher.VerwendeteSchwelle;
+                besterName = bisher.MaskenName;
+                besteKennung = bisher.MaskenKennung;
+                besterAbstand = beste / Math.Max(besteSchwelle, 0.0001f);
+            }
+
             // Ohne Muster gibt es nichts zu vergleichen – dann die Datei auch nicht laden.
             //
             // Sonst liefe bei jedem Indexieren ein vollständiger zweiter Dekodierdurchlauf
             // über den ganzen Ordner, dessen Ergebnis sofort verworfen würde.
-            if (masken.Count > 0)
+            byte[]? daten = null;
+            Dateimass mass = default;
+            if (auftrag.Masken.Count > 0)
             {
-                // Einmal dekodieren, alle Muster gegen dasselbe Bild prüfen. Jedes
-                // schneidet sich daraus seinen eigenen Bereich – Mitte, Ecke, wo auch immer.
-                var bild = LadeBild(pfad);
+                try
+                {
+                    daten = WpfImaging.LiesNacheinander(pfad, token);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Nicht lesbar: daten bleibt null, das Bild bleibt unten offen.
+                }
+
+                // Einmal dekodieren, alle Muster gegen dasselbe Bild prüfen. Auch der
+                // Ausschnitt entsteht nur einmal je Stelle – Muster derselben Ecke teilen
+                // ihn sich, das Aufbereiten ist der teure Teil nach dem Dekodieren.
+                var bild = daten is null ? null : LadeBild(daten);
 
                 if (bild is not null)
                 {
-                    foreach (var maske in masken)
-                    {
-                        // Aussen vor bleiben nur nie nachgemessene Muster: Deren Schwelle
-                        // stammt aus der selbstbezüglichen Einmessung und lässt allein
-                        // ihre eigenen Lernbilder durch. Schwache, aber gemessene Muster
-                        // prüfen mit — siehe WasserzeichenMaske.IstVerwendbar.
-                        if (!maske.IstVerwendbar)
-                            continue;
+                    mass = new Dateimass((long)bild.PixelWidth * bild.PixelHeight, daten!.Length);
+                    var felder = new Dictionary<(WasserzeichenVorverarbeitung, WasserzeichenBereich), float[]?>();
 
-                        float wert = maske.Pruefe(bild);
+                    foreach (var (kennung, maske) in auftrag.Masken)
+                    {
+                        if (!felder.TryGetValue((maske.Modus, maske.Bereich), out var feld))
+                        {
+                            feld = WasserzeichenMaske.Merkmalsfeld(bild, maske.Modus, maske.Bereich);
+                            felder[(maske.Modus, maske.Bereich)] = feld;
+                        }
+
+                        float wert = feld is null ? 0f : maske.Pruefe(feld);
 
                         // Muster ohne eigene Schwelle (aus der Zeit davor) nutzen die allgemeine.
                         float eigene = maske.Schwelle > 0f ? maske.Schwelle : Schwelle;
@@ -937,8 +1126,15 @@ namespace TestImage.Bildersuche
                             beste = wert;
                             besteSchwelle = eigene;
                             besterName = maske.Name;
+                            besteKennung = kennung;
                         }
                     }
+                }
+                else
+                {
+                    // Nicht lesbar – womöglich nur gerade gesperrt. Ohne Stand bleibt das
+                    // Bild offen und kommt beim nächsten Lauf wieder dran.
+                    befund.Stand = string.Empty;
                 }
             }
 
@@ -951,23 +1147,32 @@ namespace TestImage.Bildersuche
             // — und genau das braucht man, um zu beurteilen, ob knapp danebenlag oder
             // schlicht nichts da war.
             befund.MaskenName = besterName;
+            befund.MaskenKennung = besteKennung;
 
-            befund.MetadatenHinweise = MetadatenPruefer.Pruefe(pfad).ToList();
+            // Aus den schon gelesenen Daten: Die Metadatenprüfung öffnet die Datei sonst
+            // noch zweimal, auf einer Drehplatte je ein weiterer Sprung des Lesekopfs.
+            befund.MetadatenHinweise = bisher?.MetadatenHinweise
+                ?? (daten is null ? MetadatenPruefer.Pruefe(pfad) : MetadatenPruefer.Pruefe(daten)).ToList();
+
+            // Erst am Ende: Gleich danach meldet der Aufrufer den Fortschritt, im Verlauf
+            // stehen Tempo und Grösse so an derselben Stelle.
+            masse?.Melde(mass);
             return befund;
         }
 
         /// <summary>
         /// Lädt das Bild einmal, eingefroren, damit es über Fadengrenzen hinweg benutzt
-        /// werden darf. <c>null</c>, wenn die Datei nicht lesbar ist.
+        /// werden darf. <c>null</c>, wenn die Daten kein lesbares Bild sind.
         /// </summary>
-        private static System.Windows.Media.Imaging.BitmapSource? LadeBild(string pfad)
+        private static System.Windows.Media.Imaging.BitmapSource? LadeBild(byte[] daten)
         {
             try
             {
+                using var strom = new MemoryStream(daten, writable: false);
                 var bmp = new System.Windows.Media.Imaging.BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-                bmp.UriSource = new Uri(pfad);
+                bmp.StreamSource = strom;
                 bmp.EndInit();
                 bmp.Freeze();
                 return bmp;
@@ -982,49 +1187,139 @@ namespace TestImage.Bildersuche
 
         #region Befunde speichern und laden
 
+        /// <summary>
+        /// Hochzählen, sobald <see cref="PruefeDatei"/> oder <see cref="MetadatenPruefer"/>
+        /// anders urteilt als bisher — alle Bilder werden dann einmal neu geprüft. Geänderte
+        /// Muster brauchen das nicht, die verraten sich durch ihre Kennung.
+        /// </summary>
+        private const int PruefVerfahren = 1;
+
         private sealed class BefundDatei
         {
             public int Version { get; set; } = 1;
+
+            /// <summary>Fehlt in Dateien vor der Buchführung – deren Bilder werden einmal neu geprüft.</summary>
+            public List<PruefStand> Staende { get; set; } = new();
+
             public List<WasserzeichenBefund> Befunde { get; set; } = new();
         }
 
-        private static void Speichere(string ordner, Dictionary<string, WasserzeichenBefund> befunde)
+        /// <summary>
+        /// Die Muster, gegen die eine Gruppe von Bildern geprüft wurde. Einmal je Datei
+        /// abgelegt und von den Befunden nur genannt, weil die Liste bei fast allen
+        /// Bildern eines Ordners dieselbe ist.
+        /// </summary>
+        private sealed class PruefStand
         {
-            try
+            public string Kennung { get; set; } = string.Empty;
+            public int Verfahren { get; set; }
+            public HashSet<string> Muster { get; set; } = new();
+
+            public static PruefStand Aus(HashSet<string> muster)
             {
-                var datei = new BefundDatei { Befunde = befunde.Values.ToList() };
-                using var fs = File.Create(Path.Combine(ordner, CacheDateiName));
-                JsonSerializer.Serialize(fs, datei);
-            }
-            catch
-            {
-                // Schreibgeschützter Ordner o. ä. – der Befund geht dann nur verloren.
+                string text = PruefVerfahren + "|" + string.Join("|", muster.OrderBy(m => m, StringComparer.Ordinal));
+                byte[] hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text));
+
+                return new PruefStand
+                {
+                    Kennung = Convert.ToHexString(hash, 0, 8),
+                    Verfahren = PruefVerfahren,
+                    Muster = muster
+                };
             }
         }
 
-        /// <summary>Gespeicherte Befunde eines Ordners, leer wenn noch nicht geprüft.</summary>
-        internal static Dictionary<string, WasserzeichenBefund> Lade(string ordner)
-        {
-            var map = new Dictionary<string, WasserzeichenBefund>(StringComparer.OrdinalIgnoreCase);
+        private static readonly object SpeicherSperre = new();
 
+        /// <summary>
+        /// Schreibt über eine Nebendatei: Ein Absturz mitten im Schreiben kostete sonst
+        /// auch die Befunde aller früheren Läufe.
+        /// </summary>
+        private static void Speichere(
+            string ordner,
+            IEnumerable<WasserzeichenBefund> befunde,
+            Dictionary<string, PruefStand> staende)
+        {
+            lock (SpeicherSperre)
+            {
+                string ziel = Path.Combine(ordner, CacheDateiName);
+                string neben = ziel + ".neu";
+
+                try
+                {
+                    var liste = befunde.ToList();
+                    var datei = new BefundDatei
+                    {
+                        Befunde = liste,
+                        Staende = liste.Select(b => b.Stand).Distinct()
+                                       .Where(staende.ContainsKey)
+                                       .Select(s => staende[s])
+                                       .ToList()
+                    };
+
+                    using (var fs = File.Create(neben))
+                        JsonSerializer.Serialize(fs, datei);
+
+                    File.Move(neben, ziel, overwrite: true);
+                }
+                catch
+                {
+                    // Schreibgeschützter Ordner o. ä. – der Befund geht dann nur verloren.
+                    try { File.Delete(neben); } catch { }
+                }
+            }
+        }
+
+        /// <summary>Die Seitendatei eines Ordners, <c>null</c> wenn sie fehlt oder beschädigt ist.</summary>
+        private static BefundDatei? LiesDatei(string ordner)
+        {
             try
             {
                 string pfad = Path.Combine(ordner, CacheDateiName);
                 if (!File.Exists(pfad))
-                    return map;
+                    return null;
 
                 using var fs = File.OpenRead(pfad);
                 var datei = JsonSerializer.Deserialize<BefundDatei>(fs);
 
-                if (datei?.Befunde is null)
-                    return map;
+                // Ältere Befunde enthalten noch unübersetzte Werte. Hier nachgeholt statt über
+                // PruefVerfahren, das alle Bilder neu lesen liesse.
+                foreach (var b in datei?.Befunde ?? new())
+                    b.MetadatenHinweise = b.MetadatenHinweise.ConvertAll(MetadatenPruefer.UebersetzeHinweis);
 
-                foreach (var b in datei.Befunde)
-                    map[b.Pfad] = b;
+                return datei;
             }
             catch
             {
                 // beschädigte Datei → wie „nicht geprüft" behandeln
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Gespeicherte Befunde eines Ordners, leer wenn noch nicht geprüft.
+        ///
+        /// Nach Dateiname auf diesen Ordner bezogen, wie beim Prüfen: Die Seitendatei
+        /// wandert mit, wenn der Bilderordner kopiert wird oder die Platte einen anderen
+        /// Laufwerksbuchstaben bekommt, die Pfade darin zeigen dann noch auf den alten Ort.
+        /// Die Datei beschreibt nur Bilder direkt in ihrem Ordner. Ein Befund mit dem
+        /// richtigen Pfad hat Vorrang vor einem umgeschriebenen.
+        /// </summary>
+        internal static Dictionary<string, WasserzeichenBefund> Lade(string ordner)
+        {
+            var map = new Dictionary<string, WasserzeichenBefund>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var b in LiesDatei(ordner)?.Befunde ?? new())
+            {
+                string hier = Path.Combine(ordner, Path.GetFileName(b.Pfad));
+                if (string.Equals(hier, b.Pfad, StringComparison.OrdinalIgnoreCase))
+                {
+                    map[hier] = b;
+                }
+                else if (map.TryAdd(hier, b))
+                {
+                    b.Pfad = hier;
+                }
             }
 
             return map;
@@ -1054,18 +1349,25 @@ namespace TestImage.Bildersuche
             return false;
         }
 
-        internal static List<string> SammleBilder(string ordner)
+        internal static List<string> SammleBilder(string ordner) =>
+            SammleBildDateien(ordner).Select(d => d.FullName).ToList();
+
+        /// <summary>
+        /// Wie <see cref="SammleBilder"/>, aber mit Grösse und Änderungszeit. Beides liefert
+        /// das Auflisten gleich mit – einzeln nachgefragt wäre es ein Plattenzugriff je Bild.
+        /// </summary>
+        private static List<FileInfo> SammleBildDateien(string ordner)
         {
             try
             {
-                return Directory
-                    .EnumerateFiles(ordner, "*.*", SearchOption.TopDirectoryOnly)
-                    .Where(d => Bildendungen.Contains(Path.GetExtension(d).ToLowerInvariant()))
+                return new DirectoryInfo(ordner)
+                    .EnumerateFiles("*.*", SearchOption.TopDirectoryOnly)
+                    .Where(d => IstSammelBild(d.Name))
                     .ToList();
             }
             catch
             {
-                return new List<string>();
+                return new List<FileInfo>();
             }
         }
     }

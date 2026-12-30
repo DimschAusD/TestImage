@@ -33,15 +33,9 @@ namespace TestImage
         // v2x.0.70.881 Beta 2026-09-02 (.NETCore net10.0)   
         // v2x.0.70.751 Beta 2026-09-03 (.NETCore net10.0)
         // v2x.0.57.870 Beta 2026-09-10 (.NETCore net10.0)
+        // v2x.0.18.914 Beta 2026-11-28 (.NETCore net10.0)
         [ObservableProperty]
-        public partial string Version { get; set; } = "v2x.0.18.914 Beta 2026-11-28 (.NETCore net10.0)";
-
-
-
-
-
-
-
+        public partial string Version { get; set; } = "v2x.0.13.295 Beta 2026-12-30 (.NETCore net11.0)";
 
 
 
@@ -501,8 +495,14 @@ namespace TestImage
             // Die erkannten Begriffe gehören zum gewählten Bild, auch nach dem Blättern.
             AufgabenView.CurrentChanged += (s, e) => BegriffeNachführen();
 
+            // Ob „Zurück" erst zum zuletzt angesprungenen Bild führt, hängt am gewählten Bild.
+            AufgabenView.CurrentChanged += (s, e) => BildVerlaufAnzeigeNachführen();
+
             // Warte-Indikator der Vollbildansicht an das Bildladen hängen.
             WarteAnzeigeAnkoppeln();
+
+            // Welche der bekannten Indexordner noch da sind, im Hintergrund nachsehen.
+            _ = PruefeIndexOrdnerAsync();
 
         }
 
@@ -1273,6 +1273,9 @@ namespace TestImage
 
                 AlterDropCount = ocAufgabens.Count;
 
+                await System.Windows.Threading.Dispatcher.Yield(
+                    System.Windows.Threading.DispatcherPriority.Input);
+
                 // Dieser Refresh war am 07.09.2026 kurzzeitig entfernt — zu Unrecht.
                 //
                 // Belegt war nur „Count 3812 → 3812, Position 7 → 7". Das deckt Anzahl
@@ -1340,6 +1343,12 @@ namespace TestImage
                 //ocAufgabens.Clear();
 
 
+                // Refresh, Auswahl und zweiter Refresh kosten bei tausenden Bildern je rund
+                // 100 ms. Am Stück stünde der Warte-Indikator dafür sichtbar still, deshalb
+                // dazwischen zeichnen lassen — Input aus demselben Grund wie oben beim Einfügen.
+                await System.Windows.Threading.Dispatcher.Yield(
+                    System.Windows.Threading.DispatcherPriority.Input);
+
                 // Aufgaben view zu curent machen
                 // OrdinalIgnoreCase wie in allen anderen Pfadvergleichen (siehe
                 // CommandExecuteTrefferOeffnen). Links steht der Name so, wie ihn das
@@ -1372,6 +1381,9 @@ namespace TestImage
                 }
 
                 DropTakt("Auswahl setzen");
+
+                await System.Windows.Threading.Dispatcher.Yield(
+                    System.Windows.Threading.DispatcherPriority.Input);
 
                 // Auch dieser Refresh ist zurück, aus demselben Grund wie der erste:
                 // Die Messung von damals deckte die Reihenfolge nicht ab.
@@ -1642,6 +1654,9 @@ namespace TestImage
             // Der Rot-Zustand des Filterfelds hängt daran, ob die Ansicht nach dem
             // Refresh leer ist — das steht erst hier fest.
             OnPropertyChanged(nameof(FilterOhneTreffer));
+
+            // Ein Filter ohne Treffer nimmt auch das angezeigte Bild weg.
+            CommandExecuteDateiImExplorerÖffnenCommand.NotifyCanExecuteChanged();
         }
 
 
@@ -1733,6 +1748,8 @@ namespace TestImage
                 CommandExecuteOrdnerEineEbeneHochCommand?.NotifyCanExecuteChanged();
                 CommandExecuteBildStretchAnpassenCommand?.NotifyCanExecuteChanged();
                 CommandExecuteAlleBilderInsKeinFavVerschiebenCommand?.NotifyCanExecuteChanged();
+                CommandExecuteAlleBilderKopierenNachCommand?.NotifyCanExecuteChanged();
+                CommandExecuteDateiImExplorerÖffnenCommand?.NotifyCanExecuteChanged();
                 CommandExecuteSuchleisteToggleCommand?.NotifyCanExecuteChanged();
                 CommandExecuteBildListeToggleCommand?.NotifyCanExecuteChanged();
 
@@ -2192,6 +2209,10 @@ namespace TestImage
         private static readonly string[] AnzeigbareEndungen =
             { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp" };
 
+        /// <summary>True, wenn die Bildfläche diese Datei annimmt. Nur nach Endung, ohne Plattenzugriff.</summary>
+        internal static bool IstAnzeigbar(string pfad)
+            => AnzeigbareEndungen.Contains(Path.GetExtension(pfad), StringComparer.OrdinalIgnoreCase);
+
         /// <summary>
         /// Das Bild aus <paramref name="ordner"/>, das in der Ansicht auf
         /// <paramref name="bezugsPfad"/> folgen würde — also die Stelle, an der das
@@ -2383,10 +2404,14 @@ namespace TestImage
 
         #region Command Datei im Explorer anzeigen
 
-        private bool CanExecuteDateiImExplorerÖffnen()
-        {
-            return true;
-        }
+        /// <summary>
+        /// Nur: Gibt es ein Bild, das gemeint sein kann? Kein <c>File.Exists</c> — das wäre
+        /// ein Plattenzugriff im UI-Faden bei jeder Auswertung, siehe
+        /// <see cref="CanExecuteKleinesBildGrossesBildLaden"/>. Ob die Datei da ist, prüft
+        /// der Befehl selbst.
+        /// </summary>
+        private bool CanExecuteDateiImExplorerÖffnen(MeinBildchen? bild)
+            => !string.IsNullOrEmpty((bild ?? SelectedBildchen)?.BName);
 
         /// <param name="bild">
         /// Die mit Rechtsklick angeklickte Miniatur (siehe
@@ -2394,19 +2419,33 @@ namespace TestImage
         /// leerer Rand der Leiste — das angezeigte Bild.
         /// </param>
         [RelayCommand(CanExecute = nameof(CanExecuteDateiImExplorerÖffnen))]
-        private void CommandExecuteDateiImExplorerÖffnen(MeinBildchen? bild)
+        private async Task CommandExecuteDateiImExplorerÖffnen(MeinBildchen? bild)
         {
-            var ziel = bild ?? SelectedBildchen;
+            // Sichere Kopie: Die Auswahl kann wechseln, während die Platte antwortet.
+            string? pfad = (bild ?? SelectedBildchen)?.BName;
 
-            if (ziel == null)
+            if (string.IsNullOrEmpty(pfad))
             {
                 return;
             }
-            if (File.Exists(ziel.BName))
+
+            if (!await Task.Run(() => File.Exists(pfad)))
             {
-                string argument = "/select, \"" + ziel.BName + "\"";
-                Process.Start("explorer.exe", argument);
+                // Als Fenster und nicht über LabelDropContent: Dessen Karte gibt es nur in
+                // der Normalansicht, der Befehl kommt aber auch aus dem Vollbild.
+                MessageBox.Show(
+                    "Die Datei ist nicht mehr da, wo sie erwartet wurde:\n\n"
+                    + pfad + "\n\n"
+                    + "Vermutlich wurde sie ausserhalb der Anwendung verschoben, "
+                    + "umbenannt oder gelöscht. Ein erneutes Einlesen des Ordners "
+                    + "bringt die Liste wieder auf Stand.",
+                    "Im Explorer zeigen",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                return;
             }
+
+            Process.Start("explorer.exe", "/select, \"" + pfad + "\"");
         }
 
         #endregion
@@ -4647,7 +4686,20 @@ namespace TestImage
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteUebersichtCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteTrefferUebernehmenCommand))]
         [NotifyCanExecuteChangedFor(nameof(CommandExecuteSuchtrefferLeerenCommand))]
+        [NotifyPropertyChangedFor(nameof(SuchFortschrittSichtbar))]
         public partial bool SerieSucheLaeuft { get; set; }
+
+        /// <summary>
+        /// True, solange „Ähnliche Form“ zu den schon gezeigten Treffern noch Bilder ohne
+        /// gespeicherte Haltung ergänzt. Anders als <see cref="SerieSucheLaeuft"/> sperrt das
+        /// nichts: Die Treffer sind da, Regler und andere Suchen sollen gehen.
+        /// </summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(SuchFortschrittSichtbar))]
+        public partial bool FormErgaenzungLaeuft { get; set; }
+
+        /// <summary>Balken und Abbrechen-Knopf der Bildsuchen (GRD_SerieFortschritt).</summary>
+        public bool SuchFortschrittSichtbar => SerieSucheLaeuft || FormErgaenzungLaeuft;
 
         /// <summary>Die erkannten Begriffe des aktuellen Bildes (z. B. „Blume 34 %").</summary>
         public ObservableCollection<ErkannterBegriff> ErkannteBegriffe { get; } = new();
@@ -4752,6 +4804,9 @@ namespace TestImage
         /// </param>
         private void LeereTrefferCache(TrefferHerkunft herkunft = TrefferHerkunft.Unbekannt)
         {
+            // Eine noch laufende Ergänzung von „Ähnliche Form“ gehört zu den alten Treffern.
+            _formErgaenzungAbbruch?.Cancel();
+
             _alleSuchTreffer.Clear();
             HatTrefferCache = false;
             AktuelleTrefferHerkunft = herkunft;
@@ -4766,10 +4821,16 @@ namespace TestImage
             _ergebnisseSindFormNachHaltung = false;
             FormNachHaltung = false;
             _formFrage = null;
+            _formFragen = null;
+            _formEigene = null;
+            _formLiegtWerte = null;
             // Eine neue Suche mit „Ähnliche Form“ setzt gleich ihre eigene Figur; bis dahin
             // bleibt die alte stehen, statt kurz auf die Sitzfigur zu springen.
             if (herkunft != TrefferHerkunft.Form)
+            {
                 OnPropertyChanged(nameof(FormVergleichsfigur));
+            }
+
             _formFragePfad = null;
             _formHaltungen = null;
             _formSuchOrdner = null;
@@ -5715,6 +5776,14 @@ namespace TestImage
         [ObservableProperty]
         public partial string IndexFortschrittText { get; set; } = string.Empty;
 
+        /// <summary>
+        /// Ordner, an dem das Indexieren aller Ordner gerade arbeitet; sonst leer. Getrennt
+        /// von <see cref="IndexFortschrittText"/>, damit Zähler und Restzeit bei
+        /// wechselnd langen Ordnernamen an ihrem Platz bleiben.
+        /// </summary>
+        [ObservableProperty]
+        public partial string IndexLaufOrdner { get; set; } = string.Empty;
+
         /// <summary>Filter-Kategorien (z. B. „Erkannt", „Ort" …).</summary>
         public ObservableCollection<string> FilterKategorien { get; } = new();
 
@@ -5834,8 +5903,17 @@ namespace TestImage
             finally { FilterLaeuft = false; }
         }
 
-        private void AktualisiereFilterOptionen()
+        /// <summary>Zählt die Aufrufe; ein überholter trägt nichts mehr ein.</summary>
+        private int _filterOptionenNr;
+
+        /// <summary>
+        /// Füllt die Filterliste aus dem Index des Ordners. Gelesen wird im Hintergrund:
+        /// Dafür muss die ganze Indexdatei geladen werden, bei tausenden Bildern dauert
+        /// das leicht eine Sekunde. Aufruf aus dem UI-Faden.
+        /// </summary>
+        private async Task AktualisiereFilterOptionenAsync()
         {
+            int nr = ++_filterOptionenNr;
             string? pfad = SelectedBildchen?.BName;
             string? ordner = string.IsNullOrEmpty(pfad) ? null : Path.GetDirectoryName(pfad);
             if (string.IsNullOrEmpty(ordner))
@@ -5843,7 +5921,13 @@ namespace TestImage
                 return;
             }
 
-            _tagOptionen = _bildAnalyse.LadeFilterOptionen(ordner);
+            var optionen = await Task.Run(() => _bildAnalyse.LadeFilterOptionen(ordner));
+            if (nr != _filterOptionenNr)
+            {
+                return;
+            }
+
+            _tagOptionen = optionen;
             FilterKategorien.Clear();
             foreach (var k in _tagOptionen.Keys)
             {
@@ -5869,8 +5953,10 @@ namespace TestImage
                 return;
             }
 
-            AktualisiereFilterOptionen();
+            // Nebeneinander: Die Begriffe sollen nicht auf die Filterliste warten.
+            var filterliste = AktualisiereFilterOptionenAsync();
             await AnalysiereAktuellesBildAsync();
+            await filterliste;
         }
 
         /// <summary>
@@ -6233,6 +6319,7 @@ namespace TestImage
             IndexLaeuft = true;
             IndexFortschritt = 0;
             IndexFortschrittText = "Starte Indexierung…";
+            BeginneIndexVerlauf(mitWasserzeichen: true);
 
             // Restzeit aus der bisherigen Geschwindigkeit (fertige/gesamt) hochrechnen.
             var uhr = System.Diagnostics.Stopwatch.StartNew();
@@ -6244,6 +6331,7 @@ namespace TestImage
                 var progress = new Progress<(int done, int total, string file)>(p =>
                 {
                     IndexFortschritt = p.total > 0 ? 100.0 * p.done / p.total : 0;
+                    IndexVerlaufClip.Stand(p.done);
 
                     int restSek = 0;
                     if (p.done > 0 && p.total > 0)
@@ -6257,7 +6345,10 @@ namespace TestImage
                         : $"Indexiere {p.done}/{p.total}…";
                 });
 
-                int anzahl = await _bildAnalyse.IndexiereOrdnerAsync(ordner, progress, token);
+                // Erst hier: Das Laden der Modelle gehört nicht in den Verlauf.
+                IndexVerlaufClip.Starte();
+                int anzahl = await _bildAnalyse.IndexiereOrdnerAsync(ordner, progress, token, IndexVerlaufClip.Sammler);
+                IndexVerlaufClip.Beende(abgebrochen: false);
 
                 if (!_bildAnalyse.Bereit)
                 {
@@ -6289,6 +6380,7 @@ namespace TestImage
                     var hFortschritt = new Progress<(int Fertig, int Gesamt)>(p =>
                     {
                         IndexFortschritt = p.Gesamt > 0 ? 100.0 * p.Fertig / p.Gesamt : 0;
+                        IndexVerlaufHaltung.Stand(p.Fertig);
 
                         int restSek = 0;
                         if (p.Fertig > 0 && p.Gesamt > 0)
@@ -6303,9 +6395,17 @@ namespace TestImage
                             : $"Bestimme Körperhaltungen {p.Fertig}/{p.Gesamt}…";
                     });
 
-                    int neu = await Task.Run(() => haltungen.BestimmeOrdner(ordner, hFortschritt, token), token);
+                    IndexVerlaufHaltung.Starte();
+                    int neu = await Task.Run(() => haltungen.BestimmeOrdner(ordner, hFortschritt, token, IndexVerlaufHaltung.Sammler), token);
+                    IndexVerlaufHaltung.Beende(abgebrochen: false);
                     if (neu > 0)
+                    {
                         haltungText = $" Körperhaltung für {neu} Bild(er) bestimmt.";
+                    }
+                }
+                else
+                {
+                    IndexSchrittEntfällt(IndexVerlaufHaltung);
                 }
 
                 // Im selben Durchgang auf Wasserzeichen prüfen (sichtbarer Aufdruck +
@@ -6322,6 +6422,7 @@ namespace TestImage
                 var wzFortschritt = new Progress<(int Erledigt, int Gesamt)>(p =>
                 {
                     IndexFortschritt = p.Gesamt > 0 ? 100.0 * p.Erledigt / p.Gesamt : 0;
+                    IndexVerlaufWasserzeichen.Stand(p.Erledigt);
 
                     int restSek = 0;
                     if (p.Erledigt > 0 && p.Gesamt > 0)
@@ -6336,7 +6437,10 @@ namespace TestImage
                         : $"Prüfe auf bekannte Wasserzeichen {p.Erledigt}/{p.Gesamt}…";
                 });
 
-                await PruefeWasserzeichenAsync(ordner, wzFortschritt, token);
+                IndexVerlaufWasserzeichen.Starte();
+                await PruefeWasserzeichenAsync(ordner, wzFortschritt, token, IndexVerlaufWasserzeichen.Sammler);
+                // Die Prüfung fängt ihren Abbruch selbst ab und kehrt normal zurück.
+                IndexVerlaufWasserzeichen.Beende(token.IsCancellationRequested);
 
                 IndexFortschritt = 100;
 
@@ -6353,10 +6457,11 @@ namespace TestImage
                         : $" {aufgeraeumt} Einträge aus dem Index entfernt (nicht mehr im Ordner)."
                     : string.Empty;
 
-                // Mitkopierte Indexdatei: Ihre Einträge zeigen auf den Herkunftsordner. Sie
-                // werden verworfen, sonst stünde jedes Bild zweimal im Index. Das gehört
-                // gesagt — sonst wundert man sich über eine Zahl, die kleiner ist als die
-                // Datei vermuten liess.
+                // Mitkopierte Indexdatei: Ihre Einträge zeigen auf den Herkunftsordner. Liegt
+                // das Bild hier unverändert, wird der Eintrag übernommen, sonst verworfen —
+                // sonst stünde jedes Bild zweimal im Index. Beides gehört gesagt: sonst
+                // wundert man sich über eine Zahl, die kleiner ist als die Datei vermuten
+                // liess, oder über einen Lauf, der ohne Rechnen fertig war.
                 int fremd = _bildAnalyse.LetzteFremdeEintraege;
                 string fremdText = fremd > 0
                     ? fremd == 1
@@ -6364,9 +6469,25 @@ namespace TestImage
                         : $" {fremd} Einträge gehörten zu einem anderen Ordner (mitkopierte Indexdatei) und wurden verworfen."
                     : string.Empty;
 
+                int übernommen = _bildAnalyse.LetzteUebernommeneEintraege;
+                string übernommenText = übernommen > 0
+                    ? übernommen == 1
+                        ? " 1 Eintrag aus einem anderen Ordner oder Laufwerk übernommen (gleiches Bild)."
+                        : $" {übernommen} Einträge aus einem anderen Ordner oder Laufwerk übernommen (gleiche Bilder)."
+                    : string.Empty;
+
+                // Kaputte Downloads (leer, Text statt Bild) nennen: Sonst fragt man sich,
+                // warum die Bilderzahl nicht zum Ordner passt.
+                int unlesbar = _bildAnalyse.LetzteUnlesbare;
+                string unlesbarText = unlesbar > 0
+                    ? unlesbar == 1
+                        ? " 1 Datei ist kein lesbares Bild (leer oder beschädigt) und wird übersprungen."
+                        : $" {unlesbar} Dateien sind keine lesbaren Bilder (leer oder beschädigt) und werden übersprungen."
+                    : string.Empty;
+
                 IndexFortschrittText =
-                    $"Fertig: {anzahl} Bilder indexiert.{aufraeumText}{fremdText}{haltungText} {WasserzeichenStatus}{IndexMessung()}";
-                AktualisiereFilterOptionen();
+                    $"Fertig: {anzahl} Bilder indexiert.{aufraeumText}{übernommenText}{fremdText}{unlesbarText}{haltungText} {WasserzeichenStatus}{IndexMessung()}";
+                await AktualisiereFilterOptionenAsync();
                 // Erzwungen: Der Ordner ist derselbe geblieben, nur die Indexdatei ist neu.
                 PruefeAktuellerOrdnerIndiziert(erzwingen: true);   // Index existiert jetzt → „Schema-ähnlich" freischalten
 
@@ -6378,7 +6499,9 @@ namespace TestImage
                 if (token.IsCancellationRequested)
                 {
                     if (_alleSuchTreffer.Count > 0)
+                    {
                         SucheStatus = "Index aktualisiert – Treffer noch vom vorigen Stand, für neue Bilder erneut suchen.";
+                    }
                 }
                 else if (!string.IsNullOrWhiteSpace(SucheText) && _alleSuchTreffer.Count > 0)
                 {
@@ -6402,6 +6525,7 @@ namespace TestImage
             }
             finally
             {
+                BeendeIndexVerlauf(token.IsCancellationRequested);
                 IndexLaeuft = false;
             }
         }
@@ -6824,6 +6948,9 @@ namespace TestImage
             }
 
             string name = Path.GetFileName(pfad);
+
+            // Für den Verlauf von GRD_Vorschau: das Bild, von dem aus gesprungen wird.
+            string? vonPfad = SelectedBildchen?.BName;
             try
             {
                 // 1) Bild ist in der geladenen Liste → direkt auswählen.
@@ -6834,6 +6961,7 @@ namespace TestImage
                     _trefferOeffnenSchritt = $"analysiert {name}";
                     HebeFilterAufFallsAusgeblendet(item);
                     SelectedBildchen = item;
+                    MerkeTrefferSprung(vonPfad, item.BName);
                     await AnalysiereAktuellesBildAsync();
                     return;
                 }
@@ -6853,6 +6981,7 @@ namespace TestImage
                         _trefferOeffnenSchritt = $"analysiert {name}";
                         HebeFilterAufFallsAusgeblendet(wieder);
                         SelectedBildchen = wieder;
+                        MerkeTrefferSprung(vonPfad, wieder.BName);
                         await AnalysiereAktuellesBildAsync();
                     }
                     return;
@@ -7327,6 +7456,7 @@ namespace TestImage
         /// Kopf darauf. Regler SLD_FormGewichtBildstelle.
         /// </summary>
         [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(FormWeitereReglerText), nameof(FormWeitereReglerVeraendert))]
         public partial double FormGewichtBildstelleProzent { get; set; }
 
         /// <summary>
@@ -7335,7 +7465,17 @@ namespace TestImage
         /// (Standard). Regler SLD_FormGewichtPerspektive.
         /// </summary>
         [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(FormWeitereReglerText), nameof(FormWeitereReglerVeraendert))]
         public partial double FormGewichtPerspektiveProzent { get; set; }
+
+        /// <summary>
+        /// Wie stark zählt, dass die Figur aus demselben Winkel aufgenommen ist (von oben,
+        /// gerade, von unten), in Prozent des Grundgewichts; 0 = egal. Regler
+        /// SLD_FormGewichtWinkel.
+        /// </summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(FormWeitereReglerText), nameof(FormWeitereReglerVeraendert))]
+        public partial double FormGewichtWinkelProzent { get; set; } = FormGewichtStandard;
 
         /// <summary>
         /// Wie stark die Schema-Ähnlichkeit (Szene, Licht, Bildaufbau) in die
@@ -7343,6 +7483,7 @@ namespace TestImage
         /// Nachbarbilder derselben Szene zusammen. Regler SLD_FormGewichtSchema.
         /// </summary>
         [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(FormWeitereReglerText), nameof(FormWeitereReglerVeraendert))]
         public partial double FormGewichtSchemaProzent { get; set; }
 
         /// <summary>Grundgewicht der drei Haltungsregler: 100 % = Vergleich wie ohne Regler. Standard für den Rumpf.</summary>
@@ -7365,15 +7506,77 @@ namespace TestImage
         public partial bool FormNachHaltung { get; set; }
 
         /// <summary>
-        /// Die Figur aus dem gewählten Bild, mit der „Ähnliche Form“ sucht — für die
-        /// Strichfigur neben den Gewichtsreglern (FIG_FormGewichte). Steht, sobald die Suche
+        /// Die Figur aus dem gewählten Bild, mit der „Ähnliche Form“ sucht, bei mehreren die
+        /// Hauptfigur — für die Strichfigur neben den Gewichtsreglern (FIG_FormGewichte). Steht, sobald die Suche
         /// sie bestimmt hat, also schon während der Suche. Null ohne Haltung im Bild; dann
         /// zeichnet sie eine sitzende Figur. Gemeldet wird von Hand, wo <see cref="_formFrage"/>
         /// sich ändert.
         /// </summary>
         public Haltung? FormVergleichsfigur => _formFrage;
 
-        /// <summary>Setzt Rumpf, Arme und Beine auf ihre Standardwerte zurück, Perspektive, Bildstelle und Schema auf 0.</summary>
+        /// <summary>
+        /// True, wenn die selten gebrauchten Regler zu sehen sind (GRD_FormWeitereRegler):
+        /// Perspektive, Aufnahmewinkel, Bildstelle, Gesamtbild.
+        /// </summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(FormWeitereReglerText))]
+        public partial bool IsFormWeitereReglerOffen { get; set; } = Einstellungen.FormWeitereReglerOffen;
+
+        partial void OnIsFormWeitereReglerOffenChanged(bool value) => Einstellungen.FormWeitereReglerOffen = value;
+
+        [RelayCommand]
+        private void CommandExecuteFormWeitereReglerToggle() => IsFormWeitereReglerOffen = !IsFormWeitereReglerOffen;
+
+        /// <summary>True, wenn einer der selten gebrauchten Regler nicht auf seinem Standard steht.</summary>
+        public bool FormWeitereReglerVeraendert
+            => FormGewichtPerspektiveProzent > 0 || FormGewichtWinkelProzent != FormGewichtStandard
+            || FormGewichtBildstelleProzent > 0 || FormGewichtSchemaProzent > 0;
+
+        /// <summary>
+        /// Beschriftung der Klappzeile. Zugeklappt nennt sie die Regler beim Namen, sonst
+        /// fände sie niemand; ist einer verstellt, stehen dort nur die verstellten mit ihrem
+        /// Wert, damit ein zugeklappter Regler nicht unbemerkt mitzählt.
+        /// </summary>
+        public string FormWeitereReglerText
+        {
+            get
+            {
+                if (IsFormWeitereReglerOffen)
+                {
+                    return "Weitere Regler";
+                }
+
+                if (!FormWeitereReglerVeraendert)
+                {
+                    return "Perspektive, Winkel, Bildstelle, Gesamtbild";
+                }
+
+                var teile = new System.Collections.Generic.List<string>();
+                if (FormGewichtPerspektiveProzent > 0)
+                {
+                    teile.Add($"Perspektive {FormGewichtPerspektiveProzent:F0} %");
+                }
+
+                if (FormGewichtWinkelProzent != FormGewichtStandard)
+                {
+                    teile.Add($"Winkel {FormGewichtWinkelProzent:F0} %");
+                }
+
+                if (FormGewichtBildstelleProzent > 0)
+                {
+                    teile.Add($"Bildstelle {FormGewichtBildstelleProzent:F0} %");
+                }
+
+                if (FormGewichtSchemaProzent > 0)
+                {
+                    teile.Add($"Gesamtbild {FormGewichtSchemaProzent:F0} %");
+                }
+
+                return string.Join(", ", teile);
+            }
+        }
+
+        /// <summary>Setzt Rumpf, Arme, Beine und Aufnahmewinkel auf ihre Standardwerte zurück, Perspektive, Bildstelle und Schema auf 0.</summary>
         [RelayCommand]
         private void CommandExecuteFormGewichteZuruecksetzen()
         {
@@ -7381,6 +7584,7 @@ namespace TestImage
             FormGewichtArmeProzent = FormGewichtArmeStandard;
             FormGewichtBeineProzent = FormGewichtBeineStandard;
             FormGewichtPerspektiveProzent = 0;
+            FormGewichtWinkelProzent = FormGewichtStandard;
             FormGewichtBildstelleProzent = 0;
             FormGewichtSchemaProzent = 0;
         }
@@ -7398,20 +7602,24 @@ namespace TestImage
         partial void OnFormGewichtBeineProzentChanged(double value) => FormGewichteGeaendert();
         partial void OnFormGewichtBildstelleProzentChanged(double value) => FormGewichteGeaendert();
         partial void OnFormGewichtPerspektiveProzentChanged(double value) => FormGewichteGeaendert();
+        partial void OnFormGewichtWinkelProzentChanged(double value) => FormGewichteGeaendert();
 
         private HaltungsGewichte AktuelleHaltungsGewichte => new(
             (float)(FormGewichtRumpfProzent / 100.0),
             (float)(FormGewichtArmeProzent / 100.0),
             (float)(FormGewichtBeineProzent / 100.0),
             (float)(FormGewichtBildstelleProzent / 100.0),
-            (float)(FormGewichtPerspektiveProzent / 100.0));
+            (float)(FormGewichtPerspektiveProzent / 100.0),
+            (float)(FormGewichtWinkelProzent / 100.0));
 
         // Während „Ähnliche Form“ noch lädt, nicht dazwischenfunken: Der Befehl bewertet am Ende
         // ohnehin mit den dann eingestellten Gewichten neu.
         private void FormGewichteGeaendert()
         {
             if (!SerieSucheLaeuft)
+            {
                 BewerteFormNeu();
+            }
         }
 
         /// <summary>
@@ -7423,7 +7631,9 @@ namespace TestImage
         private void BewerteFormNeu()
         {
             if (!FormNachHaltung || _formFrage is null || _formHaltungen is null || _alleSuchTreffer.Count == 0)
+            {
                 return;
+            }
 
             var gewichte = AktuelleHaltungsGewichte;
             float schema = (float)(FormGewichtSchemaProzent / 100.0);
@@ -7443,6 +7653,8 @@ namespace TestImage
                     return (Erg: erg, Score: score);
                 })
                 .OrderByDescending(t => t.Score)   // stabil: Gleichstand behält die Reihenfolge
+                                                   // ErgaenzeFormTrefferAsync kann mehr hineingelegt haben
+                .Where((t, i) => i < FormHoechstzahl || _formEigene?.Contains(t.Erg.Path) == true)
                 .ToList();
 
             _alleSuchTreffer.Clear();
@@ -7451,9 +7663,9 @@ namespace TestImage
         }
 
         /// <summary>
-        /// Beste Haltungs-Ähnlichkeit eines Kandidaten zur Frage (mehrere Personen im Bild:
-        /// die ähnlichste zählt); das Anfragebild selbst hat 1. Null, wenn sich keine
-        /// Haltung vergleichen lässt.
+        /// Haltungs-Ähnlichkeit eines Kandidaten zu allen Figuren der Frage
+        /// (<see cref="Haltung.Aehnlichkeit(System.Collections.Generic.IReadOnlyList{Haltung}, System.Collections.Generic.IReadOnlyList{Haltung}, HaltungsGewichte)"/>);
+        /// das Anfragebild selbst hat 1. Null, wenn sich keine Haltung vergleichen lässt.
         ///
         /// Mit <paramref name="schema"/> über 0 fliesst die Schema-Ähnlichkeit ein
         /// (<see cref="_formSchemaWerte"/>): Nachbarbilder derselben Szene rücken
@@ -7462,31 +7674,57 @@ namespace TestImage
         private float? BewerteFormKandidat(string pfad, HaltungsGewichte gewichte, float schema)
         {
             if (string.Equals(pfad, _formFragePfad, StringComparison.OrdinalIgnoreCase))
-                return 1f;
-
-            float? beste = null;
-            if (_formFrage is not null
-                && _formHaltungen is not null
-                && _formHaltungen.TryGetValue(pfad, out var personen))
             {
-                foreach (var person in personen)
-                {
-                    float? s = Haltung.Aehnlichkeit(_formFrage, person, gewichte);
-                    if (s is float w && (beste is null || w > beste))
-                        beste = w;
-                }
+                return 1f;
             }
+
+            float? beste = _formFragen is not null
+                && _formHaltungen is not null
+                && _formHaltungen.TryGetValue(pfad, out var personen)
+                    ? Haltung.Aehnlichkeit(_formFragen, personen, gewichte)
+                    : null;
 
             if (beste is float haltung && schema > 0 && _formSchemaWerte is { } werte
                 && (werte.NachPfad.TryGetValue(pfad, out float wert)
                     || werte.NachName.TryGetValue(Path.GetFileName(pfad), out wert)))
             {
                 float anteil = AnteilFormSchema * schema;
-                return (haltung + anteil * wert) / (1 + anteil);
+                return (haltung + anteil * wert) / (1 + anteil) - LiegtAbzug(pfad);
             }
 
-            return beste;
+            return beste - LiegtAbzug(pfad);
         }
+
+        /// <summary>
+        /// Abzug für ein Bild, auf dem jemand liegt, während die Figur der Anfrage steht, und
+        /// umgekehrt. 0, solange die Werte nicht gelesen sind (<see cref="OrdneLiegendeEinAsync"/>).
+        ///
+        /// Umgekehrt nur, wenn die Anfrage deutlich liegt: Der Wert streut bei stehenden und
+        /// sitzenden Figuren weit ins Minus, ein grösserer Abstand dorthin sagt nichts.
+        /// </summary>
+        private float LiegtAbzug(string pfad)
+        {
+            if (_formLiegtWerte is not { } werte || _formFragePfad is not { } frage
+                || !werte.TryGetValue(frage, out float a) || !werte.TryGetValue(pfad, out float b))
+            {
+                return 0f;
+            }
+
+            float abstand = a >= LiegtDeutlichAb ? Math.Abs(b - a) : b - a;
+            return LiegtHoechstabzug * Math.Clamp((abstand - LiegtGleichBis) / (LiegtVerschiedenAb - LiegtGleichBis), 0f, 1f);
+        }
+
+        /// <summary>Ab diesem Wert (<see cref="BildAnalyseService.LiegtWerteAsync"/>) liegt die Figur der Anfrage deutlich.</summary>
+        private const float LiegtDeutlichAb = 0.03f;
+
+        /// <summary>Bis zu diesem Abstand zur Anfrage kein Abzug, ab <see cref="LiegtVerschiedenAb"/> der volle.</summary>
+        private const float LiegtGleichBis = 0.01f, LiegtVerschiedenAb = 0.05f;
+
+        /// <summary>
+        /// Voller Abzug. Die vordersten Treffer liegen meist nur 0,02–0,04 auseinander; das
+        /// genügt, um ein Bild dahinter einzuordnen, ohne es aus der Liste zu nehmen.
+        /// </summary>
+        private const float LiegtHoechstabzug = 0.06f;
 
         /// <summary>Die Schwelle, die für die angezeigten Treffer gilt: „Ähnliche Form“ oder Schema-ähnlich.</summary>
         private double AktuelleTrefferSchwelleProzent => ErgebnisseSindFormAehnlich
@@ -7660,7 +7898,9 @@ namespace TestImage
             // Und das Skelett, falls „Haltung zeigen" eingeschaltet ist — sonst stünde
             // das des vorigen Bildes da.
             if (HaltungZeigenAktiv)
+            {
                 _ = AktualisiereHaltungsBildAsync();
+            }
         }
 
         // Schema-Slider bewegt → Kandidaten neu filtern (nur bei aktiven Schema-Treffern).
@@ -7856,6 +8096,7 @@ namespace TestImage
         private async Task<System.Collections.Generic.IReadOnlyList<(string Path, float Score)>> FilterePersonenAsync(
             string anfrage,
             System.Collections.Generic.IReadOnlyList<(string Path, float Score)> treffer,
+            SuchAbschnitt abschnitt,
             CancellationToken token)
         {
             bool verfuegbar = await Task.Run(() => _personen.Verfuegbar, token);
@@ -7864,7 +8105,7 @@ namespace TestImage
                 return treffer;
             }
 
-            SucheStatus = "Prüfe, ob das gewählte Bild eine Person zeigt…";
+            SucheStatus = abschnitt.Kopf + "prüfe, ob das gewählte Bild eine Person zeigt…";
             var frage = await Task.Run(
                 () => _personen.HoleSicherheit(new[] { anfrage }, null, token), token);
 
@@ -7878,11 +8119,11 @@ namespace TestImage
             var fortschritt = new Progress<(int Fertig, int Gesamt)>(p =>
             {
                 SerieIndeterminate = false;
-                SerieFortschritt = (int)(p.Fertig * 100.0 / Math.Max(1, p.Gesamt));
+                SerieFortschritt = (int)abschnitt.Stelle((double)p.Fertig / Math.Max(1, p.Gesamt));
 
                 double proSek = p.Fertig / Math.Max(uhr.Elapsed.TotalSeconds, 0.001);
                 string rest = FormatiereRestzeit((int)Math.Ceiling((p.Gesamt - p.Fertig) / Math.Max(proSek, 0.001)));
-                string was = $"Prüfe Treffer auf Personen… {p.Fertig}/{p.Gesamt}";
+                string was = $"{abschnitt.Kopf}prüfe Treffer auf Personen… {p.Fertig}/{p.Gesamt}";
                 SucheStatus = rest.Length > 0 ? $"{was} – noch ~{rest}" : was;
             });
 
@@ -7928,6 +8169,25 @@ namespace TestImage
         /// <summary>Wie viele Kandidaten bei „Ähnliche Form" ohne vergleichbare Haltung herausfielen.</summary>
         private int _formOhneHaltung;
 
+        /// <summary>Das Ergebnis der letzten Anzeige nach Haltung, für die Statuszeile; ohne <see cref="_formOhneHaltung"/>.</summary>
+        private string _formErgebnisText = string.Empty;
+
+        /// <summary>Stellt das Ergebnis wieder in die Statuszeile, ohne die Trefferliste neu aufzubauen.</summary>
+        private void ZeigeFormErgebnisText()
+        {
+            string ohne = _formOhneHaltung > 0
+                ? $" – {_formOhneHaltung} ohne erkennbare Haltung ausgeblendet"
+                : string.Empty;
+
+            SucheStatus = _formErgebnisText + ohne;
+        }
+
+        /// <summary>Zählt die Läufe von „Ähnliche Form“; ein abgelöster fasst die Oberfläche nicht mehr an.</summary>
+        private int _formLaufNr;
+
+        /// <summary>Bricht die laufende Ergänzung ab, wenn ihre Treffer verworfen werden (<see cref="LeereTrefferCache"/>).</summary>
+        private CancellationTokenSource? _formErgaenzungAbbruch;
+
         /// <summary>
         /// So viele der besten Haltungs-Treffer lädt „Ähnliche Form" als Miniatur.
         /// </summary>
@@ -7939,8 +8199,27 @@ namespace TestImage
         /// </summary>
         private string _formRueckfallGrund = string.Empty;
 
-        /// <summary>Haltung im Anfragebild der letzten Suche mit „Ähnliche Form“ nach Haltung — für das Neubewerten.</summary>
+        /// <summary>Die Hauptfigur unter <see cref="_formFragen"/>, für die Strichfigur neben den Reglern.</summary>
         private Haltung? _formFrage;
+
+        /// <summary>Alle Figuren des Anfragebilds, mit denen die letzte Suche nach Haltung verglichen hat — auch für das Neubewerten.</summary>
+        private System.Collections.Generic.IReadOnlyList<Haltung>? _formFragen;
+
+        /// <summary>So viele der besten Bilder aus dem Ordner des Anfragebilds bleiben immer in der Trefferliste.</summary>
+        private const int FormEigeneHoechstzahl = 24;
+
+        /// <summary>
+        /// Die besten Bilder aus dem eigenen Ordner. Bei einer Suche über viele Ordner fänden
+        /// sie sonst keinen Platz unter den ersten <see cref="FormHoechstzahl"/>, sobald der
+        /// Bestand genug andere Bilder mit derselben Haltung enthält.
+        /// </summary>
+        private System.Collections.Generic.HashSet<string>? _formEigene;
+
+        /// <summary>
+        /// „Liegt statt steht“ für die geladenen Treffer und das Anfragebild
+        /// (<see cref="BildAnalyseService.LiegtWerteAsync"/>); null, solange nicht gelesen.
+        /// </summary>
+        private System.Collections.Generic.Dictionary<string, float>? _formLiegtWerte;
 
         /// <summary>Pfad des Anfragebilds; es behält beim Neubewerten 100 %.</summary>
         private string? _formFragePfad;
@@ -7971,18 +8250,21 @@ namespace TestImage
         /// Regler bei jedem dasselbe.
         /// </summary>
         private async Task<(System.Collections.Generic.Dictionary<string, float> NachPfad, System.Collections.Generic.Dictionary<string, float> NachName)?> HoleFormSchemaWerteAsync(
-            System.Collections.Generic.IReadOnlyList<string> ordner, string bildPfad, CancellationToken token)
+            System.Collections.Generic.IReadOnlyList<string> ordner, string bildPfad, CancellationToken token,
+            Func<IProgress<(int Fertig, int Gesamt)>>? fortschritt = null)
         {
             await StelleClipBereitAsync();
             var roh = await _bildAnalyse.SucheNachSerieInOrdnernAsync(
-                ordner, bildPfad, topN: int.MaxValue, minSim: -1f, fortschritt: null, abbruch: token);
+                ordner, bildPfad, topN: int.MaxValue, minSim: -1f, fortschritt: fortschritt?.Invoke(), abbruch: token);
 
             string frageName = Path.GetFileName(bildPfad);
             var andere = roh
                 .Where(r => !string.Equals(Path.GetFileName(r.Path), frageName, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             if (andere.Count < 2)
+            {
                 return null;
+            }
 
             // Absteigend sortiert geliefert.
             float hoechster = andere[0].Score;
@@ -8008,7 +8290,9 @@ namespace TestImage
         private async Task LadeFormSchemaNachAsync()
         {
             if (_formSchemaLaedt || _formSuchOrdner is not { } ordner || _formFragePfad is not { } frage)
+            {
                 return;
+            }
 
             _formSchemaLaedt = true;
             string vorher = SucheStatus;
@@ -8017,7 +8301,9 @@ namespace TestImage
                 SucheStatus = "Ähnliche Form: lese die Ähnlichkeit des Gesamtbilds…";
                 var werte = await HoleFormSchemaWerteAsync(ordner, frage, CancellationToken.None);
                 if (!string.Equals(_formFragePfad, frage, StringComparison.OrdinalIgnoreCase))
+                {
                     return;
+                }
 
                 _formSchemaWerte = werte;
                 SucheStatus = werte is null ? "Ähnliche Form: keine Werte fürs Gesamtbild im Index gefunden." : vorher;
@@ -8033,28 +8319,33 @@ namespace TestImage
             }
 
             if (!SerieSucheLaeuft)
+            {
                 BewerteFormNeu();
+            }
         }
 
         /// <summary>
         /// „Ähnliche Form": Bilder mit ähnlicher Form zum gewählten Bild, bei Personen geordnet
         /// nach Körperhaltung.
         ///
-        /// Schritt 1, Kandidaten: wie „Schema-ähnlich", aber ohne Farbe
-        /// (<see cref="BildAnalyseService.SucheNachSerieInOrdnernAsync"/> mit <c>ohneFarbe</c>).
-        /// Immer über den Ordner-Weg, auch bei einem einzigen Ordner: Der kennt den Farbraum
-        /// und findet das Anfragebild auch in kein_Fav.
+        /// Mit Haltung im Bild: Vergleich nach <see cref="Haltung.Aehnlichkeit"/> mit allen
+        /// gespeicherten Haltungen im Suchbereich
+        /// (<see cref="HaltungsService.GespeicherteHaltungen"/>); die Prozentzahl ist dann die
+        /// Haltungs-Ähnlichkeit. Dafür genügen die kleinen Haltungsdateien. Die vielfach
+        /// grösseren Bildindexe liest das Programm erst, wenn die Treffer schon stehen, und
+        /// nur dort, wo Treffer liegen (<see cref="OrdneLiegendeEinAsync"/>) oder Haltungen
+        /// fehlen (<see cref="ErgaenzeFormTrefferAsync"/>).
         ///
-        /// Schritt 2, Haltung: YOLOX-Rahmen, RTMPose-Punkte, Vergleich nach
-        /// <see cref="Haltung.Aehnlichkeit"/>; die Prozentzahl ist dann die Haltungs-Ähnlichkeit.
-        /// Verglichen werden alle gespeicherten Haltungen im Suchbereich
-        /// (<see cref="HaltungsService.GespeicherteHaltungen"/>), nicht nur die CLIP-Kandidaten —
-        /// CLIP lässt gleiche Haltungen weg, die es nicht für ähnlich hält.
+        /// Ohne Haltung im Bild oder ohne Modelle: wie „Schema-ähnlich", aber ohne Farbe
+        /// (<see cref="BildAnalyseService.SucheNachSerieInOrdnernAsync"/> mit <c>ohneFarbe</c>),
+        /// samt <see cref="FilterePersonenAsync"/> — so findet der Knopf auch Tiere und
+        /// Gegenstände. Immer über den Ordner-Weg, auch bei einem einzigen Ordner: Der kennt
+        /// den Farbraum und findet das Anfragebild auch in kein_Fav.
         ///
-        /// Ohne Haltung im Bild oder ohne Modelle bleibt es bei Schritt 1 samt
-        /// <see cref="FilterePersonenAsync"/> — so findet der Knopf auch Tiere und Gegenstände.
+        /// Gleichzeitige Läufe sind erlaubt, damit der Knopf während des Ergänzens eine neue
+        /// Suche startet; das Toolkit bricht den alten Lauf dabei ab.
         /// </summary>
-        [RelayCommand(CanExecute = nameof(CanExecuteSchemaAehnlich), IncludeCancelCommand = true)]
+        [RelayCommand(CanExecute = nameof(CanExecuteSchemaAehnlich), IncludeCancelCommand = true, AllowConcurrentExecutions = true)]
         private async Task CommandExecuteAehnlicheForm(CancellationToken token)
         {
             string? bildPfad = SelectedBildchen?.BName;
@@ -8063,9 +8354,17 @@ namespace TestImage
                 return;
             }
 
+            int lauf = ++_formLaufNr;
             await BrichAndereSuchenAbAsync(TrefferHerkunft.Form);
+            if (lauf != _formLaufNr)
+            {
+                return;
+            }
+
             SuchErgebnisse.Clear();
             LeereTrefferCache(TrefferHerkunft.Form);
+            FormErgaenzungLaeuft = false;
+            _formErgebnisText = string.Empty;
             _suchFrageBild = bildPfad;
             ErgebnisseSindFormAehnlich = true;   // nach dem Leeren, das setzt sie zurück
             _ergebnisseSindFormNachHaltung = true;
@@ -8075,10 +8374,25 @@ namespace TestImage
             _formOhnePersonAusgeblendet = 0;
             CommandExecuteTrefferUebernehmenCommand?.NotifyCanExecuteChanged();
             SchliesseIndexOrdnerKarte();
-            SucheStatus = $"Ähnliche Form: suche Kandidaten zu '{Path.GetFileName(bildPfad)}'…";
+            SucheStatus = $"Ähnliche Form: suche zu '{Path.GetFileName(bildPfad)}'…";
             SerieFortschritt = 0;
             SerieIndeterminate = true;
             SerieSucheLaeuft = true;
+
+            // Beide Wege brauchen CLIP erst spät; bis dahin ist es nebenher geladen.
+            _ = _bildAnalyse.StelleSicherGeladenAsync();
+
+            // Ein Balken für die ganze Suche: Jeder Schritt füllt seinen Abschnitt, und die
+            // Statuszeile nennt „Schritt 2/5“. Finge der Balken je Schritt neu an, sähe jeder
+            // volle Balken nach dem Ende der Suche aus. Der Kopf bleibt ohne Nummer, bis
+            // feststeht, ob das Bild eine Haltung hat — davon hängt die Zahl der Schritte ab.
+            var abschnitt = new SuchAbschnitt("Ähnliche Form: ", 0, 0);
+            double teilBis = 0;
+            void Schritt(string kopf, double bis)
+            {
+                abschnitt = new SuchAbschnitt(kopf, abschnitt.Bis, bis);
+                teilBis = abschnitt.Von;
+            }
 
             // Jede Phase meldet sich in der Statuszeile. Die Phasennummer hält verspätete
             // Fortschrittsmeldungen einer schon beendeten Phase davon ab, die Meldung der
@@ -8087,26 +8401,32 @@ namespace TestImage
             void Status(string text)
             {
                 phase++;
-                SerieIndeterminate = true;
-                SucheStatus = "Ähnliche Form: " + text;
+                SucheStatus = abschnitt.Kopf + text;
             }
 
-            Progress<(int Fertig, int Gesamt)> Fortschritt(string was)
+            // teil: Bis zu welchem Anteil ihres Schritts die Phase den Balken füllt.
+            Progress<(int Fertig, int Gesamt)> Fortschritt(string was, double teil)
             {
                 Status(was + "…");
                 int meine = phase;
+                var strecke = abschnitt with { Von = teilBis, Bis = abschnitt.Stelle(teil) };
+                teilBis = strecke.Bis;
                 var uhr = Stopwatch.StartNew();
                 return new Progress<(int Fertig, int Gesamt)>(p =>
                 {
                     if (meine != phase || p.Gesamt <= 0)
+                    {
                         return;
+                    }
+
                     SerieIndeterminate = false;
-                    SerieFortschritt = (int)(p.Fertig * 100.0 / p.Gesamt);
+                    // Mehrere Leser melden nicht streng der Reihe nach: nie rückwärts.
+                    SerieFortschritt = Math.Max(SerieFortschritt, (int)strecke.Stelle((double)p.Fertig / p.Gesamt));
                     double proSek = p.Fertig / Math.Max(uhr.Elapsed.TotalSeconds, 0.001);
                     string rest = p.Fertig > 0
                         ? FormatiereRestzeit((int)Math.Ceiling((p.Gesamt - p.Fertig) / Math.Max(proSek, 0.001)))
                         : string.Empty;
-                    string text = $"Ähnliche Form: {was}… {p.Fertig}/{p.Gesamt}";
+                    string text = $"{strecke.Kopf}{was}… {p.Fertig}/{p.Gesamt}";
                     SucheStatus = rest.Length > 0 ? $"{text} – noch ~{rest}" : text;
                 });
             }
@@ -8115,6 +8435,8 @@ namespace TestImage
             {
                 var dienst = HaltungsDienst;
                 Haltung? frageHaltung = null;
+                System.Collections.Generic.IReadOnlyList<Haltung> frageFiguren = Array.Empty<Haltung>();
+                System.Collections.Generic.IReadOnlyList<Haltung>? fragePersonen = null;
                 string rueckfall = "Ohne models\\rtmpose-m_body7.onnx und models\\yolox_s.onnx nur nach Form geordnet.";
                 Status("lade die Haltungsmodelle…");
                 if (await Task.Run(() => dienst.Verfuegbar, token))
@@ -8122,17 +8444,18 @@ namespace TestImage
                     rueckfall = "Im gewählten Bild ist keine Körperhaltung erkennbar, daher nur nach Form geordnet.";
                     Status("bestimme die Haltung im gewählten Bild…");
                     var frage = await Task.Run(() => dienst.HoleHaltungen(new[] { bildPfad }, null, token), token);
-                    frageHaltung = frage.TryGetValue(bildPfad, out var fh)
-                        ? WaehleFormFigur(fh)
-                        : null;
+                    if (frage.TryGetValue(bildPfad, out fragePersonen))
+                    {
+                        frageFiguren = FormFiguren(bildPfad, fragePersonen);
+                    }
+
+                    frageHaltung = WaehleFormFigur(frageFiguren);
                 }
 
                 // Sofort zeigen, nicht erst mit den Treffern: Die Strichfigur neben den
                 // Gewichtsreglern steht so schon während der Suche. Ohne Haltung die Sitzfigur.
                 _formFrage = frageHaltung;
                 OnPropertyChanged(nameof(FormVergleichsfigur));
-
-                await StelleClipBereitAsync();
 
                 var bekannteOrdner = ErmittleSuchOrdner();
                 Status($"prüfe {bekannteOrdner.Count} Ordner auf einen Index…");
@@ -8146,21 +8469,24 @@ namespace TestImage
 
                 bool ueberMehrere = suchOrdner.Count > 1;
 
-                var kandidaten = await _bildAnalyse.SucheNachSerieInOrdnernAsync(
-                    suchOrdner, bildPfad, topN: 200, minSim: SchemaKandidatenFloor,
-                    Fortschritt("suche Kandidaten, Ordner"), token, ohneFarbe: true);
-
-                Status($"prüfe {kandidaten.Count} Kandidaten auf der Platte…");
-                kandidaten = await AufListeAbbildenAsync(kandidaten, nurAusListe: !ueberMehrere, token);
-
                 if (frageHaltung is null)
                 {
+                    await StelleClipBereitAsync();
+                    Schritt("Schritt 1/3: ", 40);
+                    var kandidaten = await _bildAnalyse.SucheNachSerieInOrdnernAsync(
+                        suchOrdner, bildPfad, topN: 200, minSim: SchemaKandidatenFloor,
+                        Fortschritt("suche Kandidaten, Ordner", 1), token, ohneFarbe: true);
+
+                    Status($"prüfe {kandidaten.Count} Kandidaten auf der Platte…");
+                    kandidaten = await AufListeAbbildenAsync(kandidaten, nurAusListe: !ueberMehrere, token);
+
                     // Keine Haltung zum Vergleichen: nach Form ohne Farbe, wie sie aus der
                     // Suche kommen. Vor den Miniaturen filtern — was herausfällt, muss nicht
                     // erst geladen werden.
                     _ergebnisseSindFormNachHaltung = false;
                     _formRueckfallGrund = rueckfall;
-                    kandidaten = await FilterePersonenAsync(bildPfad, kandidaten, token);
+                    Schritt("Schritt 2/3: ", 60);
+                    kandidaten = await FilterePersonenAsync(bildPfad, kandidaten, abschnitt, token);
 
                     if (kandidaten.Count <= 1)
                     {
@@ -8170,7 +8496,8 @@ namespace TestImage
                     }
 
                     _letzteFrage = "Ähnliche Form: " + Path.GetFileName(bildPfad);
-                    await LadeSchemaKandidatenAsync(kandidaten, token);
+                    Schritt("Schritt 3/3: ", 100);
+                    await LadeSchemaKandidatenAsync(kandidaten, token, abschnitt);
 
                     ErgebnisseSindSchemaAehnlich = true;
                     RenderSchemaAehnlich();
@@ -8178,40 +8505,41 @@ namespace TestImage
                     return;
                 }
 
-                var pfade = kandidaten.Select(k => k.Path).ToList();
-                var fortschritt = Fortschritt("bestimme Haltungen der Kandidaten");
-                var haltungen = await Task.Run(() => dienst.HoleHaltungen(pfade, fortschritt, token), token);
+                Schritt("Schritt 1/5: ", 30);
+                var ordnerFortschritt = Fortschritt("lese gespeicherte Haltungen, Ordner", 1);
+                var haltungen = await Task.Run(() => dienst.GespeicherteHaltungen(suchOrdner, ordnerFortschritt, token), token);
 
-                // Dazu alle schon gespeicherten Haltungen im Suchbereich — gerechnet wird
-                // für sie nichts, nur verglichen.
-                var ordnerFortschritt = Fortschritt("lese gespeicherte Haltungen, Ordner");
-                var gespeichert = await Task.Run(() => dienst.GespeicherteHaltungen(suchOrdner, ordnerFortschritt, token), token);
-                foreach (var (pfad, personen) in gespeichert)
-                    haltungen.TryAdd(pfad, personen);
+                // Das Anfragebild gehört immer dazu, auch wenn es in einer Ablage ohne
+                // eigenen Index liegt.
+                haltungen[bildPfad] = fragePersonen!;
 
                 _formFrage = frageHaltung;
+                _formFragen = frageFiguren;
                 _formFragePfad = bildPfad;
                 _formHaltungen = haltungen;
                 _formSuchOrdner = suchOrdner;
 
                 // Steht der Schema-Regler schon, zählt er auch für die Auswahl der besten
                 // FormHoechstzahl — sonst sortiert er später nur unter diesen um.
+                Schritt("Schritt 2/5: ", 40);
                 float schema = (float)(FormGewichtSchemaProzent / 100.0);
                 if (schema > 0)
                 {
-                    Status("lese die Ähnlichkeit des Gesamtbilds…");
-                    _formSchemaWerte = await HoleFormSchemaWerteAsync(suchOrdner, bildPfad, token);
+                    _formSchemaWerte = await HoleFormSchemaWerteAsync(
+                        suchOrdner, bildPfad, token, () => Fortschritt("lese die Ähnlichkeit des Gesamtbilds, Ordner", 0.6));
                 }
 
                 // Welche Kandidaten vergleichbar sind, hängt nicht an den Gewichten (siehe
                 // Haltung.Aehnlichkeit) — nur die Reihenfolge.
                 var gewichte = AktuelleHaltungsGewichte;
-                IProgress<(int Fertig, int Gesamt)> vergleichFortschritt = Fortschritt("vergleiche Haltungen");
+                IProgress<(int Fertig, int Gesamt)> vergleichFortschritt = Fortschritt("vergleiche Haltungen", 1);
                 int vergleichPhase = phase;
                 var sortierHinweis = new Progress<int>(n =>
                 {
                     if (phase == vergleichPhase)
+                    {
                         Status($"sortiere {n} vergleichbare Bilder…");
+                    }
                 });
                 var bewertet = await Task.Run(() =>
                 {
@@ -8221,9 +8549,14 @@ namespace TestImage
                     {
                         token.ThrowIfCancellationRequested();
                         if (BewerteFormKandidat(pfad, gewichte, schema) is float wert)
+                        {
                             liste.Add((pfad, wert));
+                        }
+
                         if (++fertig % 500 == 0)
+                        {
                             vergleichFortschritt.Report((fertig, gesamt));
+                        }
                     }
 
                     ((IProgress<int>)sortierHinweis).Report(liste.Count);
@@ -8231,39 +8564,57 @@ namespace TestImage
                     return liste;
                 }, token);
 
-                // Nur von den CLIP-Kandidaten lässt sich sagen, dass sie ohne Haltung herausfielen.
-                var vergleichbar = new System.Collections.Generic.HashSet<string>(
-                    bewertet.Select(t => t.Path), StringComparer.OrdinalIgnoreCase);
-                _formOhneHaltung = kandidaten.Count(k => !vergleichbar.Contains(k.Path));
+                // Prüfen, ob die Dateien noch da sind, und wie die CLIP-Treffer auf die
+                // Bildliste abbilden (Einzelordner: nur was in der Liste steht). Beides fragt je
+                // Treffer die Platte, darum von oben in Blöcken, bis genug beisammen sind.
+                // Ein dabei umgezogener Pfad bekommt die Haltung seines alten.
+                Status("prüfe die besten Bilder auf der Platte…");
+                var vorher = new System.Collections.Generic.List<(string Path, float Score)>();
+                var treffer = new System.Collections.Generic.List<(string Path, float Score)>();
+                for (int ab = 0; ab < bewertet.Count && treffer.Count < FormHoechstzahl; ab += FormHoechstzahl * 2)
+                {
+                    var block = bewertet.GetRange(ab, Math.Min(FormHoechstzahl * 2, bewertet.Count - ab));
+                    vorher.AddRange(await Task.Run(() => dienst.NurGueltige(block, token), token));
+                    var abgebildet = await AufListeAbbildenAsync(vorher, nurAusListe: !ueberMehrere, token);
+                    treffer = abgebildet.Take(FormHoechstzahl).ToList();
+                }
 
-                // Wie die CLIP-Treffer auf die Bildliste abbilden (Einzelordner: nur was in der
-                // Liste steht). Mit Reserve vorab gekürzt — das Abbilden fragt je Treffer
-                // die Platte. Ein dabei umgezogener Pfad bekommt die Haltung seines alten.
-                var vorher = bewertet.Take(FormHoechstzahl * 2).ToList();
-                Status($"prüfe die besten {vorher.Count} auf der Platte…");
-                var abgebildet = await AufListeAbbildenAsync(vorher, nurAusListe: !ueberMehrere, token);
-                var treffer = abgebildet.Take(FormHoechstzahl).ToList();
+                if (ueberMehrere)
+                {
+                    var eigene = bewertet
+                        .Where(t => string.Equals(Path.GetDirectoryName(t.Path), suchOrdner[0], StringComparison.OrdinalIgnoreCase))
+                        .Take(FormEigeneHoechstzahl)
+                        .ToList();
+                    eigene = await Task.Run(() => dienst.NurGueltige(eigene, token), token);
+                    vorher.AddRange(eigene);
+                    var eigeneAbgebildet = await AufListeAbbildenAsync(eigene, nurAusListe: false, token);
+                    _formEigene = eigeneAbgebildet.Select(t => t.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                    // Hinten anhängen genügt für die Reihenfolge: Was unter den ersten fehlt,
+                    // hat einen kleineren Wert als alle dort.
+                    var schonDa = treffer.Select(t => t.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    treffer.AddRange(eigeneAbgebildet.Where(t => !schonDa.Contains(t.Path)));
+                }
 
                 var nachName = vorher
                     .GroupBy(t => Path.GetFileName(t.Path), StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => g.First().Path, StringComparer.OrdinalIgnoreCase);
                 foreach (var (pfad, _) in treffer)
+                {
                     if (!haltungen.ContainsKey(pfad)
                         && nachName.TryGetValue(Path.GetFileName(pfad), out string? alt)
                         && haltungen.TryGetValue(alt, out var personenAlt))
+                    {
                         haltungen[pfad] = personenAlt;
-
-                if (treffer.Count <= 1)
-                {
-                    ErgebnisseSindSchemaAehnlich = true;
-                    SucheStatus = "Ähnliche Form: keine Kandidaten mit vergleichbarer Haltung.";
-                    return;
+                    }
                 }
 
+                _formErgebnisText = "Ähnliche Form: keine Kandidaten mit vergleichbarer Haltung.";
                 _letzteFrage = "Ähnliche Form: " + Path.GetFileName(bildPfad);
                 FormNachHaltung = true;
+                Schritt("Schritt 3/5: ", 65);
                 Status("lade Miniaturen…");
-                await LadeSchemaKandidatenAsync(treffer, token);
+                await LadeSchemaKandidatenAsync(treffer, token, abschnitt);
 
                 ErgebnisseSindSchemaAehnlich = true;
 
@@ -8272,27 +8623,226 @@ namespace TestImage
                 // aufgedrehter Schema-Regler.
                 if (FormGewichtSchemaProzent > 0 && _formSchemaWerte is null)
                 {
-                    Status("lese die Ähnlichkeit des Gesamtbilds…");
-                    _formSchemaWerte = await HoleFormSchemaWerteAsync(suchOrdner, bildPfad, token);
+                    _formSchemaWerte = await HoleFormSchemaWerteAsync(
+                        suchOrdner, bildPfad, token, () => Fortschritt("lese die Ähnlichkeit des Gesamtbilds, Ordner", 1));
                 }
 
                 BewerteFormNeu();
                 CommandExecuteTrefferUebernehmenCommand?.NotifyCanExecuteChanged();
+
+                using var abbruch = CancellationTokenSource.CreateLinkedTokenSource(token);
+                // Schon beim Abbrechen, nicht erst beim Aussteigen: Eine Meldung, die noch
+                // unterwegs ist, stünde sonst in der gerade geleerten Statuszeile.
+                using var stumm = abbruch.Token.Register(() => phase++);
+                _formErgaenzungAbbruch = abbruch;
+                FormErgaenzungLaeuft = true;
+                SerieSucheLaeuft = false;
+                try
+                {
+                    // Zuerst die vordersten Treffer, die gerade zu sehen sind, danach der Rest.
+                    Schritt("Treffer da, Schritt 4/5: ", 85);
+                    await OrdneLiegendeEinAsync(bildPfad, LiegtZuerst, 0.4, Fortschritt, abbruch.Token);
+                    await OrdneLiegendeEinAsync(bildPfad, int.MaxValue, 1, Fortschritt, abbruch.Token);
+
+                    Schritt("Treffer da, Schritt 5/5: ", 100);
+                    await ErgaenzeFormTrefferAsync(
+                        dienst, suchOrdner, bildPfad, haltungen, nurAusListe: !ueberMehrere, Fortschritt, abbruch.Token);
+
+                    // Noch einmal für die Bilder, die gerade dazugekommen sind.
+                    await OrdneLiegendeEinAsync(bildPfad, int.MaxValue, 1, Fortschritt, abbruch.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Die gezeigten Treffer bleiben gültig. Sind sie schon verworfen oder
+                    // läuft die nächste Suche, gehört die Statuszeile nicht mehr hierher.
+                    if (lauf == _formLaufNr && ReferenceEquals(_formHaltungen, haltungen))
+                    {
+                        ZeigeFormErgebnisText();
+                    }
+                }
+                finally
+                {
+                    if (ReferenceEquals(_formErgaenzungAbbruch, abbruch))
+                    {
+                        _formErgaenzungAbbruch = null;
+                    }
+                }
             }
             catch (OperationCanceledException)
             {
-                SucheStatus = "„Ähnliche Form“ abgebrochen.";
+                if (lauf == _formLaufNr)
+                {
+                    SucheStatus = "„Ähnliche Form“ abgebrochen.";
+                }
             }
             catch (Exception ex)
             {
-                SucheStatus = "Fehler bei „Ähnliche Form“: " + ex.Message;
+                if (lauf == _formLaufNr)
+                {
+                    SucheStatus = "Fehler bei „Ähnliche Form“: " + ex.Message;
+                }
             }
             finally
             {
                 // Noch zugestellte Fortschrittsmeldungen dürfen die Schlussmeldung nicht überschreiben.
                 phase++;
-                SerieSucheLaeuft = false;
+                if (lauf == _formLaufNr)
+                {
+                    SerieSucheLaeuft = false;
+                    FormErgaenzungLaeuft = false;
+                }
             }
+        }
+
+        /// <summary>
+        /// Ein Abschnitt des Fortschrittsbalkens (Prozent) für einen Schritt einer mehrstufigen
+        /// Suche, mit dem Kopf ihrer Statuszeile, z. B. „Schritt 2/5: “.
+        /// </summary>
+        private readonly record struct SuchAbschnitt(string Kopf, double Von, double Bis)
+        {
+            /// <summary>Balkenstand, wenn der Anteil <paramref name="anteil"/> (0…1) des Abschnitts erledigt ist.</summary>
+            public double Stelle(double anteil) => Von + (Bis - Von) * Math.Clamp(anteil, 0, 1);
+        }
+
+        /// <summary>So viele der vordersten Treffer prüft „Ähnliche Form“ zuerst auf „liegt“.</summary>
+        private const int LiegtZuerst = 30;
+
+        /// <summary>
+        /// Trennt Liegende von Stehenden unter den schon gezeigten Treffern von „Ähnliche Form“
+        /// (<see cref="LiegtAbzug"/>). Erst nach dem Anzeigen, weil dafür die grossen Bildindexe
+        /// der Trefferordner zu lesen sind. Liest nur, was noch fehlt.
+        /// </summary>
+        /// <param name="anzahl">Nur die ersten so vielen Treffer.</param>
+        /// <param name="teil">Bis zu welchem Anteil des Schritts der Balken dabei läuft.</param>
+        private async Task OrdneLiegendeEinAsync(
+            string bildPfad,
+            int anzahl,
+            double teil,
+            Func<string, double, Progress<(int Fertig, int Gesamt)>> fortschritt,
+            CancellationToken token)
+        {
+            var bekannt = _formLiegtWerte;
+            var fehlen = _alleSuchTreffer.Take(anzahl).Select(t => t.Erg.Path)
+                .Append(bildPfad)
+                .Where(p => bekannt?.ContainsKey(p) != true)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (fehlen.Count == 0)
+            {
+                return;
+            }
+
+            await StelleClipBereitAsync();
+            token.ThrowIfCancellationRequested();
+
+            var gelesen = await _bildAnalyse.LiegtWerteAsync(
+                fehlen, fortschritt("trenne Liegende von Stehenden, Ordner", teil), token);
+            token.ThrowIfCancellationRequested();
+
+            var werte = new System.Collections.Generic.Dictionary<string, float>(gelesen, StringComparer.OrdinalIgnoreCase);
+            foreach (var (pfad, wert) in bekannt ?? new())
+            {
+                werte[pfad] = wert;
+            }
+
+            _formLiegtWerte = werte;
+
+            if (gelesen.Keys.Any(p => LiegtAbzug(p) > 0))
+            {
+                BewerteFormNeu();
+            }
+            else
+            {
+                ZeigeFormErgebnisText();
+            }
+        }
+
+        /// <summary>
+        /// Zweiter Teil von „Ähnliche Form“, wenn die Treffer aus den gespeicherten Haltungen
+        /// schon stehen: sucht in den Ordnern mit Lücken über CLIP die ähnlichsten Bilder,
+        /// bestimmt deren fehlende Haltungen und reiht ein, was unter die besten
+        /// <see cref="FormHoechstzahl"/> kommt. Die Haltungen werden gespeichert, die Lücken
+        /// schrumpfen also mit jeder Suche; nach dem Indexieren gibt es keine mehr.
+        /// </summary>
+        private async Task ErgaenzeFormTrefferAsync(
+            HaltungsService dienst,
+            System.Collections.Generic.IReadOnlyList<string> suchOrdner,
+            string bildPfad,
+            System.Collections.Generic.Dictionary<string, System.Collections.Generic.IReadOnlyList<Haltung>> haltungen,
+            bool nurAusListe,
+            Func<string, double, Progress<(int Fertig, int Gesamt)>> fortschritt,
+            CancellationToken token)
+        {
+            var lueckenFortschritt = fortschritt("suche Ordner mit fehlenden Haltungen", 0.4);
+            var luecken = await Task.Run(() => dienst.OrdnerMitLuecken(suchOrdner, lueckenFortschritt, token), token);
+            token.ThrowIfCancellationRequested();
+            if (luecken.Count == 0)
+            {
+                ZeigeFormErgebnisText();
+                return;
+            }
+
+            // Der erste Suchordner bleibt dabei: Er ist die Heimat des Anfragebilds.
+            var ordner = suchOrdner.Where((o, i) => i == 0 || luecken.Contains(o)).ToList();
+            var ordnerFortschritt = fortschritt("suche Bilder mit fehlender Haltung, Ordner", 0.7);
+            await StelleClipBereitAsync();
+            token.ThrowIfCancellationRequested();
+
+            var kandidaten = await _bildAnalyse.SucheNachSerieInOrdnernAsync(
+                ordner, bildPfad, topN: 200, minSim: SchemaKandidatenFloor,
+                ordnerFortschritt, token, ohneFarbe: true);
+            kandidaten = await AufListeAbbildenAsync(kandidaten, nurAusListe, token);
+            token.ThrowIfCancellationRequested();
+
+            // Gerechnet wird nur, was fehlt oder nicht mehr zur Datei passt.
+            var pfade = kandidaten.Select(k => k.Path).ToList();
+            var bildFortschritt = fortschritt("ergänze fehlende Haltungen", 0.95);
+            var bestimmt = await Task.Run(() => dienst.HoleHaltungen(pfade, bildFortschritt, token), token);
+            token.ThrowIfCancellationRequested();
+
+            // Im UI-Faden: Hier lesen auch die Gewichtsregler.
+            foreach (var (pfad, personen) in bestimmt)
+            {
+                haltungen[pfad] = personen;
+            }
+
+            var gewichte = AktuelleHaltungsGewichte;
+            float schema = (float)(FormGewichtSchemaProzent / 100.0);
+            float grenze = _alleSuchTreffer.Count >= FormHoechstzahl ? _alleSuchTreffer[FormHoechstzahl - 1].Score : float.MinValue;
+
+            _formOhneHaltung = kandidaten.Count(k => BewerteFormKandidat(k.Path, gewichte, schema) is null);
+            var schonDa = new System.Collections.Generic.HashSet<string>(
+                _alleSuchTreffer.Select(t => t.Erg.Path), StringComparer.OrdinalIgnoreCase);
+            var dazu = pfade
+                .Where(p => !schonDa.Contains(p))
+                .Select(p => (Path: p, Score: BewerteFormKandidat(p, gewichte, schema) ?? float.MinValue))
+                .Where(t => t.Score > grenze)
+                .OrderByDescending(t => t.Score)
+                .ToList();
+
+            var geladen = new System.Collections.Generic.List<(SuchErgebnis Erg, float Score)>(dazu.Count);
+            var vorauslader = ErzeugeVorauslader(dazu, token);
+            foreach (var (pfad, wert) in dazu)
+            {
+                var thumb = await vorauslader();
+                token.ThrowIfCancellationRequested();
+                geladen.Add((new SuchErgebnis
+                {
+                    Path = pfad,
+                    DateiName = Path.GetFileName(pfad),
+                    ProzentText = $"{wert * 100f:F0} %",
+                    Thumb = thumb
+                }, wert));
+            }
+
+            if (geladen.Count == 0)
+            {
+                ZeigeFormErgebnisText();
+                return;
+            }
+
+            _alleSuchTreffer.AddRange(geladen);
+            BewerteFormNeu();
         }
 
         /// <summary>
@@ -8360,17 +8910,11 @@ namespace TestImage
                 return ordner;
             }
 
-            var ergebnis = new System.Collections.Generic.List<string>(ordner.Count) { ordner[0] };
-
-            for (int i = 1; i < ordner.Count; i++)
-            {
-                if (File.Exists(Path.Combine(ordner[i], BildAnalyseService.CacheDateiName)))
-                {
-                    ergebnis.Add(ordner[i]);
-                }
-            }
-
-            return ergebnis;
+            // Zu viert, in unveränderter Reihenfolge: Jede Frage wartet nur auf die Platte.
+            return ordner
+                .AsParallel().AsOrdered().WithDegreeOfParallelism(4)
+                .Where((o, i) => i == 0 || File.Exists(Path.Combine(o, BildAnalyseService.CacheDateiName)))
+                .ToList();
         }
 
         /// <summary>
@@ -8519,10 +9063,13 @@ namespace TestImage
         }
 
         private async Task LadeSchemaKandidatenAsync(
-            System.Collections.Generic.IReadOnlyList<(string Path, float Score)> treffer, CancellationToken token)
+            System.Collections.Generic.IReadOnlyList<(string Path, float Score)> treffer, CancellationToken token,
+            SuchAbschnitt? schritt = null)
         {
+            // Ohne Angabe gehört der ganze Balken den Miniaturen.
+            var abschnitt = schritt ?? new SuchAbschnitt(string.Empty, 0, 100);
             SerieIndeterminate = false;   // ab jetzt echter Prozent-Fortschritt
-            SerieFortschritt = 0;
+            SerieFortschritt = (int)abschnitt.Von;
 
             // Wie bei der Seriensuche schon während des Ladens anzeigen: Der Kandidatensatz
             // ist absteigend sortiert, die Bilder über der Schwelle kommen also zuerst. Ohne
@@ -8570,15 +9117,15 @@ namespace TestImage
                 }
 
                 int fertig = i + 1;
-                SerieFortschritt = (int)(fertig * 100.0 / gesamt);
+                SerieFortschritt = (int)abschnitt.Stelle((double)fertig / gesamt);
                 double proSek = fertig / Math.Max(uhr.Elapsed.TotalSeconds, 0.001);
                 int restSek = (int)Math.Ceiling((gesamt - fertig) / Math.Max(proSek, 0.001));
 
                 // Sobald die Schwelle unterschritten ist, laufen nur noch Kandidaten für
                 // den Regler ein – das ehrlich benennen, sonst wirkt es wie Stillstand.
                 string was = t.Score >= schwelle
-                    ? $"Lade Treffer… {angezeigt} angezeigt"
-                    : $"Lade Reserve für den Regler… {fertig}/{gesamt}";
+                    ? $"{abschnitt.Kopf}Lade Treffer… {angezeigt} angezeigt"
+                    : $"{abschnitt.Kopf}Lade Reserve für den Regler… {fertig}/{gesamt}";
 
                 string restText = FormatiereRestzeit(restSek);
                 SucheStatus = restText.Length > 0 ? $"{was} – noch ~{restText}" : was;
@@ -8631,13 +9178,10 @@ namespace TestImage
 
             if (_ergebnisseSindFormNachHaltung)
             {
-                string ohne = _formOhneHaltung > 0
-                    ? $" – {_formOhneHaltung} ohne erkennbare Haltung ausgeblendet"
-                    : string.Empty;
-
-                SucheStatus = gezeigt <= 1
-                    ? $"Keine Bilder mit ähnlicher Haltung ≥ {schwelleProzent:F0} %.{ohne}"
-                    : $"{gezeigt} Bilder nach Haltung (≥ {schwelleProzent:F0} %, niedrigster {niedrigster * 100f:F0} %{luecke}).{ohne}";
+                _formErgebnisText = gezeigt <= 1
+                    ? $"Keine Bilder mit ähnlicher Haltung ≥ {schwelleProzent:F0} %."
+                    : $"{gezeigt} Bilder nach Haltung (≥ {schwelleProzent:F0} %, niedrigster {niedrigster * 100f:F0} %{luecke}).";
+                ZeigeFormErgebnisText();
 
                 CommandExecuteTrefferUebernehmenCommand?.NotifyCanExecuteChanged();
                 return;
@@ -8652,7 +9196,9 @@ namespace TestImage
                     : " [ohne Farbe]";
 
                 if (_formRueckfallGrund.Length > 0)
+                {
                     art += " " + _formRueckfallGrund;
+                }
 
                 SucheStatus = gezeigt <= 1
                     ? $"Keine form-ähnlichen Bilder ≥ {schwelleProzent:F0} %.{art}"

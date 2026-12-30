@@ -504,15 +504,20 @@ namespace TestImage
         #region Beim Indexieren mitlaufen
 
         /// <summary>
-        /// Prüft alle Bilder des Ordners auf Wasserzeichen und überträgt die Befunde
-        /// auf die Bildliste. Wird am Ende des Indexierens gerufen.
+        /// Prüft die Bilder des Ordners auf Wasserzeichen, soweit ihr Befund fehlt oder
+        /// veraltet ist, und überträgt alle Befunde auf die Bildliste. Wird am Ende des
+        /// Indexierens gerufen. Ein abgebrochener Lauf behält, was er geprüft hat.
         /// </summary>
         private async Task PruefeWasserzeichenAsync(
-            string ordner, IProgress<(int Erledigt, int Gesamt)>? fortschritt, CancellationToken token)
+            string ordner,
+            IProgress<(int Erledigt, int Gesamt)>? fortschritt,
+            CancellationToken token,
+            BildmassSammler? masse = null)
         {
             try
             {
-                var befunde = await WasserzeichenService.PruefeOrdnerAsync(ordner, fortschritt, token);
+                var pruefung = await WasserzeichenService.PruefeOrdnerAsync(ordner, fortschritt, token, masse);
+                var befunde = pruefung.Befunde;
 
                 UebertrageWasserzeichenBefunde(befunde);
 
@@ -525,6 +530,14 @@ namespace TestImage
                 // erst auf, wenn die Befunde später wieder von der Platte gelesen werden.
                 _befundeDesOrdners = befunde;
                 AktualisiereWasserzeichenBefundAnzeige();
+
+                if (pruefung.Offen > 0)
+                {
+                    WasserzeichenStatus =
+                        $"Wasserzeichen-Prüfung abgebrochen – {pruefung.Geprueft} Bild(er) geprüft und "
+                        + $"gespeichert, {pruefung.Offen} noch offen. Das nächste Indexieren macht dort weiter.";
+                    return;
+                }
 
                 // Gezählt wird über die Befunde, nicht über die Bildliste.
                 //
@@ -571,7 +584,12 @@ namespace TestImage
                         : sichtbar == 0 && metadaten == 0
                             ? $"{gesamt} Bild(er) geprüft – kein bekanntes Wasserzeichen gefunden."
                             : $"{gesamt} Bild(er) geprüft: {sichtbar} mit sichtbarem Zeichen, "
-                              + $"{metadaten} mit Metadaten-Markierung.");
+                              + $"{metadaten} mit Metadaten-Markierung.")
+                    + (pruefung.Geprueft == gesamt
+                        ? string.Empty
+                        : pruefung.Geprueft == 0
+                            ? " Alle Befunde waren noch aktuell."
+                            : $" Neu geprüft: {pruefung.Geprueft}, der Rest war noch aktuell.");
             }
             catch (OperationCanceledException)
             {

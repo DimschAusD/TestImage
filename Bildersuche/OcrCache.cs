@@ -96,9 +96,22 @@ namespace TestImage.Bildersuche
                     return;
                 }
 
+                // Nach Dateiname auf diesen Ordner bezogen: Die Datei wandert mit, wenn der
+                // Bilderordner kopiert wird oder die Platte einen anderen Laufwerksbuchstaben
+                // bekommt, die Pfade darin zeigen dann noch auf den alten Ort. Ob es dasselbe
+                // Bild ist, sichert IstAktuell über Grösse und Änderungszeit ab. Ein Eintrag
+                // mit dem richtigen Pfad hat Vorrang vor einem umgeschriebenen.
                 foreach (OcrEintrag e in datei.Eintraege)
                 {
-                    _eintraege[e.Pfad] = e;
+                    string hier = Path.Combine(ordner, Path.GetFileName(e.Pfad));
+                    if (string.Equals(hier, e.Pfad, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _eintraege[hier] = e;
+                    }
+                    else if (_eintraege.TryAdd(hier, e))
+                    {
+                        e.Pfad = hier;
+                    }
                 }
             }
             catch (Exception)

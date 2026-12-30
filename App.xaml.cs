@@ -168,8 +168,8 @@ namespace TestImage
         private static string? _protokollDatei;
 
         /// <summary>
-        /// Ziel des Protokolls: immer neben der Anwendung — dort sucht man zuerst und
-        /// findet es ohne Umweg.
+        /// Ziel des Protokolls: im Datenordner neben der Anwendung — dort sucht man
+        /// zuerst und findet es ohne Umweg.
         ///
         /// Bewusst ohne Ausweichort unter den lokalen Anwendungsdaten: Die Anwendung ist
         /// portabel und soll ausserhalb ihres eigenen Ordners nichts hinterlassen. Liegt
@@ -177,7 +177,7 @@ namespace TestImage
         /// <see cref="Protokolliere"/> schluckt den Schreibfehler.
         /// </summary>
         private static string ProtokollDatei =>
-            _protokollDatei ??= Path.Combine(AppContext.BaseDirectory, "TestImage-Fehler.log");
+            _protokollDatei ??= Datenordner.Datei("TestImage-Fehler.log");
 
         /// <summary>
         /// Hängt einen Eintrag an das Protokoll an. Schlägt das fehl, geschieht nichts —

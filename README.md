@@ -23,12 +23,11 @@
 > German. The keyboard workflow needs no words, though — **F1** in the app lists
 > all shortcuts.
 >
-> **Install:** Windows 10 (1903) or later and the
-> [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0),
-> then unzip a package from [Releases](https://github.com/DimschAusD/TestImage/releases)
-> and run `TestImage.exe`. For the content search, put the two `.onnx` files
-> from the first release, [v2x.0.72.254](https://github.com/DimschAusD/TestImage/releases/tag/v2x.0.72.254)
-> into a folder `models` next to the exe.
+> **Install:** Windows 10 (1903) or later, 64-bit. Download
+> `TestImage-Setup_….exe` from [Releases](https://github.com/DimschAusD/TestImage/releases)
+> and run it. It brings .NET and all model files along, needs no administrator
+> rights and no internet connection. The file is not signed, so Windows may warn
+> you: choose *More info*, then *Run anyway*.
 
 **Bilder durchsehen und Unerwünschtes aussortieren — mit den Pfeiltasten, ohne
 die Hand von der Tastatur zu nehmen.**
@@ -97,7 +96,7 @@ dem Bild:
 Zeigt statt des Bildes sein Kantenbild (Sobel) mit einstellbarer Schwelle. Macht
 schwache Aufdrucke und Wasserzeichen sichtbar.
 
-**Begriffssuche** *(braucht die zwei Modelldateien, siehe unten)*
+**Begriffssuche** *(braucht die zwei CLIP-Modelldateien; das Setup bringt sie mit)*
 Ein einmal indizierter Ordner lässt sich danach nach **Inhalt** durchsuchen, nicht
 nur nach Dateinamen. Der Index liegt im Ordner selbst und wandert mit ihm mit.
 
@@ -125,16 +124,31 @@ wird dabei nichts.
 
 ## Installieren
 
-Es gibt kein Installationsprogramm. Auspacken, starten, fertig.
+Vorausgesetzt ist **Windows 10 (Build 18362) oder neuer**, 64 Bit.
 
-1. **Windows 10 (Build 18362) oder neuer.**
-2. Einmalig die **[.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)**
+1. `TestImage-Setup_….exe` aus den [Releases](https://github.com/DimschAusD/TestImage/releases)
+   herunterladen und starten.
+2. Ordner bestätigen (vorgeschlagen ist `C:\TestImage`), fertig. `C:\Programme`
+   geht nicht: Dort dürfte die Anwendung ihre Daten nur mit Administratorrechten
+   speichern.
+
+Das Setup bringt alles mit, auch .NET und die Modelle für die Suche. Es braucht
+weder Administratorrechte noch eine Internetverbindung.
+
+**Windows warnt beim Start?** Die Datei ist nicht signiert, deshalb meldet sich
+unter Umständen „Der Computer wurde durch Windows geschützt". Weiter geht es über
+**Weitere Informationen** und **Trotzdem ausführen**.
+
+### Ohne Installation, aus dem ZIP
+
+1. Einmalig die **[.NET 11 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/11.0)**
    installieren — bei „Run desktop apps" die Fassung für **x64**. Ohne sie
    startet die Anwendung nicht.
-3. Das ZIP aus den [Releases](https://github.com/DimschAusD/TestImage/releases)
-   irgendwohin auspacken und `TestImage.exe` starten.
+2. Das ZIP aus den [Releases](https://github.com/DimschAusD/TestImage/releases)
+   in einen eigenen Ordner auspacken, nicht unter `C:\Programme`, und
+   `TestImage.exe` starten.
 
-### Damit auch die Begriffssuche läuft
+Das ZIP enthält die grossen Modelldateien nicht.
 
 Die zwei Modelldateien liegen nur im ersten Release,
 [v2x.0.72.254](https://github.com/DimschAusD/TestImage/releases/tag/v2x.0.72.254),
@@ -156,16 +170,30 @@ Begriffssuche bleibt aus.
 
 ## Wo die Anwendung ihre Daten ablegt
 
-**Nichts** in der Registrierung, **nichts** unter `AppData`. Gemerkt wird an zwei
+**Nichts** in der Registrierung, **nichts** unter `AppData`. (Nur das Setup trägt
+sich bei Windows in die Liste der installierten Apps ein.) Gemerkt wird an zwei
 Orten:
 
-**Neben der `TestImage.exe`:**
+**Im Ordner `Daten` neben der `TestImage.exe`:**
 
 ```
-index.ordner.json             welche Ordner indiziert sind
-wasserzeichen.masken.json     die gelernten Wasserzeichen-Muster
-fav.profile.json              die gelernten Vorlieben
+Daten\
+├─ einstellungen.json            die Einstellungen
+├─ index.ordner.json             welche Ordner indiziert sind
+├─ wasserzeichen.masken.json     die gelernten Wasserzeichen-Muster
+├─ fav.profile.json              die gelernten Vorlieben
+├─ Handyspiegel\                 die Spiegelkopien vom Handy
+└─ TestImage-Fehler.log          das Fehlerprotokoll, falls etwas schiefging
 ```
+
+Der `Handyspiegel` kann viele Gigabyte gross werden: Für die Dublettensuche auf dem
+Handy liegt dort eine Kopie jeder verglichenen Datei. Wie viel es gerade ist, steht
+in der Dubletten-Ansicht unter dem Dubletten-Ordner.
+
+Ein Ordner für alles, was dieser Rechner gelernt hat: Eine neue Fassung lässt
+sich über die alte installieren oder entpacken, ohne dass etwas davon ersetzt wird. Ältere
+Fassungen legten diese Dateien lose neben die `TestImage.exe`; beim ersten Start
+holt die Anwendung sie selbst in den Ordner `Daten`.
 
 **In jedem Bilderordner**, sobald man ihn indiziert, auf Wasserzeichen prüft oder
 den Text lesen lässt:
@@ -178,17 +206,21 @@ den Text lesen lässt:
 .bildhaltung.json             Körperpunkte der Personen, für die Haltung („Ähnliche Form")
 ```
 
-Die vier liegen mit Absicht dort und nicht bei der Anwendung: So wandern sie mit,
+Sie liegen mit Absicht dort und nicht bei der Anwendung: So wandern sie mit,
 wenn du den Bilderordner verschiebst oder auf eine andere Platte kopierst, und
 müssen nicht neu gerechnet werden. Sie sind auch nicht versteckt — so sieht man
 beim Durchblättern im Explorer, welche Ordner schon bearbeitet sind.
 
 ## Deinstallieren
 
-Den ausgepackten Ordner löschen. Das war es — es gibt keine Einträge in der
-Registrierung und nichts unter `AppData`.
+**Mit Setup installiert:** in Windows unter **Einstellungen › Apps** deinstallieren.
+Der Ordner `Daten` bleibt stehen, damit nichts Gelerntes verloren geht; wer ihn
+nicht mehr braucht, löscht ihn von Hand.
 
-**Was liegen bleibt:** die Cache-Dateien in jedem Bilderordner, den du bearbeitet
+**Aus dem ZIP:** den ausgepackten Ordner löschen. Das war es — es gibt keine
+Einträge in der Registrierung und nichts unter `AppData`.
+
+**Was in beiden Fällen liegen bleibt:** die Cache-Dateien in jedem Bilderordner, den du bearbeitet
 hast. Wer sie loswerden will, sucht im Explorer nach
 
 ```
@@ -196,6 +228,7 @@ hast. Wer sie loswerden will, sucht im Explorer nach
 .bildwasserzeichen.json
 .bildocr.json
 .bildpersonen.json
+.bildhaltung.json
 ```
 
 und löscht die Treffer. **`.bildocr.json` sollte man dabei nicht vergessen** —
@@ -204,7 +237,7 @@ darin steht der erkannte Text im Klartext.
 ## Bauen
 
 Vorausgesetzt sind **Windows 10 (Build 18362) oder neuer** und das
-**.NET 10 SDK**.
+**.NET 11 SDK**.
 
 ```
 git clone https://github.com/DimschAusD/TestImage.git
@@ -216,6 +249,13 @@ Das war es — alle Abhängigkeiten kommen über NuGet, es gibt nichts von Hand
 nachzuinstallieren.
 
 ### Ein Verteilpaket bauen
+
+**Das Setup:** `Setup für andere bauen.cmd` doppelklicken. Nötig sind
+[Inno Setup 6](https://jrsoftware.org/isinfo.php) und alle fünf `.onnx`-Dateien in
+`models\` (woher: [`models/LIESMICH.md`](models/LIESMICH.md)). Das Ergebnis liegt in
+`Pakete\`.
+
+**Das ZIP:**
 
 ```
 dotnet publish TestImage.csproj -c Release -r win-x64 --self-contained false -o veroeffentlichung
@@ -261,7 +301,9 @@ verwendbar.
 | System.Drawing.Common | MIT |
 | CLIP ViT-B/32 (Modellgewichte) | MIT, OpenAI |
 | Microsoft.Windows.SDK.NET, WinRT.Runtime (über das Zielframework) | [Windows SDK](https://aka.ms/WinSDKLicenseURL); WinRT.Runtime aus C#/WinRT, MIT |
-| YOLOX-S (Modellgewichte, freiwillig, nicht im Paket) | Apache-2.0, Megvii |
+| YOLOX-S (Modellgewichte, freiwillig, im Setup enthalten) | Apache-2.0, Megvii |
+| RTMPose-m und -l (Modellgewichte, freiwillig, im Setup enthalten) | Apache-2.0, OpenMMLab |
+| .NET 11 (nur im Setup enthalten) | MIT |
 
 Copyright-Vermerke und Lizenztexte stehen in
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt); das Verteilpaket bringt sie
